@@ -185,7 +185,7 @@ int main(int, char**) {
   uint64_t last = sceKernelGetProcessTime();
   bool everInput = false, overlay = false; int frame = 0, lastRet = 0, tries = 0; unsigned lastBtn = 0; int connectedN = 0;
   for (;;) {
-    frame++;
+    frame++; bool hb = frame <= 3 || frame % 300 == 0; if (hb) rlog("frame %d begin", frame);
     OrbisPadData pd; memset(&pd, 0, sizeof pd);
     if (padH >= 0) lastRet = scePadReadState(padH, &pd);
     // no input yet: keep trying other users (system user 0xFF, every logged-in user) and other pad indexes
@@ -196,6 +196,7 @@ int main(int, char**) {
       if (padH >= 0 && (!pd.connected)) { scePadClose(padH); padH = -1; }
       if (padH < 0) { padH = scePadOpen(u, 0, 0, NULL); rlog("reopen pad user %d -> %d", u, padH); }
     }
+    if (hb) rlog("frame %d pad ret 0x%x connected %d btn 0x%x", frame, (unsigned)lastRet, (int)pd.connected, (unsigned)pd.buttons);
     if (pd.connected) connectedN++;
     lastBtn = pd.buttons;
     uint32_t b = pd.buttons, h = 0;
@@ -212,7 +213,7 @@ int main(int, char**) {
     }
     if (h && !everInput) { everInput = true; rlog("first input 0x%x pad %d", (unsigned)b, padH); }
     uint64_t now = sceKernelGetProcessTime(); float dt = (now - last) / 1e6f; last = now; if (dt > 0.1f) dt = 0.1f;
-    app.update(h, dt);
+    app.update(h, dt); if (hb) rlog("frame %d updated", frame);
     pthread_mutex_lock(&qm);
     while (!app.out.empty()) { qIn.push_back(app.out.front()); app.out.pop_front(); }
     std::deque<Resp> got; got.swap(qOut);
@@ -223,7 +224,9 @@ int main(int, char**) {
       char t[160]; snprintf(t, sizeof t, "pad=%d ret=0x%x connected=%d btn=0x%x  press any button", padH, (unsigned)lastRet, connectedN, lastBtn);
       app.cv.fill(0, 1040, 1100, 40, 0xFF000000); app.cv.text(FONT_S, 20, 1046, t, 0xFF00FFFF); up = true; overlay = true;
     } else if (everInput && overlay) { app.dirty = true; overlay = false; }
+    if (hb) rlog("frame %d presenting up=%d", frame, (int)up);
     present(app.cv.px.data(), up); // vsync paces the loop
+    if (hb) rlog("frame %d presented", frame);
   }
   return 0;
 }
