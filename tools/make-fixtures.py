@@ -3,7 +3,7 @@ import json, os, sys, hashlib
 src = sys.argv[1]; repo = '20091211mn/war'; out = 'fixtures'; os.makedirs(out, exist_ok=True)
 idx = []
 def put(url, body):
-    name = hashlib.md5(url.encode()).hexdigest()[:12] + '.dat'
+    name = hashlib.md5((url + str(len(idx))).encode()).hexdigest()[:12] + '.dat'
     open(os.path.join(out, name), 'wb').write(body if isinstance(body, bytes) else body.encode())
     idx.append(url + '\t' + name)
 def repoObj(name, desc, lang, stars, fork=False):
@@ -23,6 +23,9 @@ put('https://api.github.com/search/repositories?q=stars:%3E100000&sort=stars&ord
     repoObj('golang/go', 'The Go programming language', 'Go', 125000),
     repoObj('someone/fork-of-x', None, None, 120000, True)]}))
 put('https://api.github.com/repos/' + repo, json.dumps({"description": "حرب فرق 3D (أحمر ضد أزرق) — Godot + PS4", "stargazers_count": 12, "forks_count": 2, "open_issues_count": 0, "language": "GDScript", "default_branch": "main", "license": None}))
+def enc(p):
+    from urllib.parse import quote
+    return quote(p, safe='/-_.~')
 def listing(path):
     full = os.path.join(src, path); arr = []
     for n in sorted(os.listdir(full)):
@@ -31,8 +34,8 @@ def listing(path):
         if os.path.isdir(fp): arr.append({"name": n, "path": p, "type": "dir"})
         else:
             dl = 'https://raw.githubusercontent.com/%s/main/%s' % (repo, p)
-            arr.append({"name": n, "path": p, "type": "file", "size": os.path.getsize(fp), "download_url": dl})
-            if os.path.getsize(fp) < 3 * 1024 * 1024: put(dl, open(fp, 'rb').read())
+            arr.append({"name": n, "path": p, "type": "file", "size": os.path.getsize(fp), "download_url": dl, "sha": hashlib.sha1(p.encode()).hexdigest()})
+            if os.path.getsize(fp) < 3 * 1024 * 1024: put('https://api.github.com/repos/%s/contents/%s' % (repo, enc(p)), open(fp, 'rb').read())
     return arr
 def enc(p):
     from urllib.parse import quote
@@ -40,5 +43,38 @@ def enc(p):
 for path in ['', 'native', 'native/src', 'godot', 'godot/scripts', 'tools', '.github', '.github/workflows', 'docs']:
     put('https://api.github.com/repos/%s/contents/%s' % (repo, enc(path)), json.dumps(listing(path)))
 put('https://api.github.com/repos/%s/readme' % repo, open(os.path.join(src, 'README.md'), 'rb').read())
+# ---- signed-in features ----
+J=json.dumps; me='20091211mn'
+put('https://api.github.com/user', J({"login": me}))
+put('https://api.github.com/user/repos?sort=updated&per_page=100&affiliation=owner,collaborator', J([
+    repoObj(repo, 'حرب فرق 3D (أحمر ضد أزرق) — Godot + PS4', 'GDScript', 12), dict(repoObj(me+'/secret-notes', 'private notes', 'Markdown', 0), private=True),
+    repoObj(me+'/ps4-github', 'RepoView: GitHub client for PS4', 'C++', 1)]))
+put('POST https://github.com/login/device/code', J({"device_code": "dev123", "user_code": "WDJB-MJHT", "verification_uri": "https://github.com/login/device", "expires_in": 899, "interval": 5}))
+put('POST https://github.com/login/oauth/access_token', J({"error": "authorization_pending"}))
+put('POST https://github.com/login/oauth/access_token', J({"access_token": "gho_testtoken", "token_type": "bearer", "scope": "repo,workflow"}))
+u=lambda l: {"login": l}
+issues=[{"number": 7, "title": "الطائرة تختفي لما تدخل الخريطة 9", "state": "open", "user": u("ahmed-ly"), "created_at": "2026-12-10T19:20:00Z", "comments": 2, "pull_request": None},
+        {"number": 6, "title": "Add PS4 rumble when hit", "state": "open", "user": u(me), "created_at": "2026-12-08T10:02:00Z", "comments": 0},
+        {"number": 5, "title": "PR: fix minimap", "state": "open", "user": u("x"), "created_at": "2026-12-01T10:02:00Z", "comments": 0, "pull_request": {"url": "x"}}]
+put('https://api.github.com/repos/%s/issues?state=open&per_page=50' % repo, J(issues))
+put('https://api.github.com/repos/%s/issues?state=closed&per_page=50' % repo, J([{"number": 3, "title": "Crash on start (fixed)", "state": "closed", "user": u(me), "created_at": "2026-11-20T08:00:00Z", "comments": 1}]))
+iss={"number": 7, "title": "الطائرة تختفي لما تدخل الخريطة 9", "state": "open", "user": u("ahmed-ly"), "created_at": "2026-12-10T19:20:00Z",
+     "body": "لما ندخل الخريطة رقم 9 الطائرة تختفي بعد 3 ثواني.\n\n- الجهاز: PS4 Slim\n- النسخة: 1.42\n\n```\nERR plane_id=3 out of bounds\n```"}
+put('https://api.github.com/repos/%s/issues/7' % repo, J(iss))
+put('https://api.github.com/repos/%s/issues/7/comments?per_page=100' % repo, J([{"user": u(me), "created_at": "2026-12-10T20:00:00Z", "body": "شكراً، نشوف فيها اليوم."}, {"user": u("ahmed-ly"), "created_at": "2026-12-10T21:00:00Z", "body": "Also happens on map 8 sometimes."}]))
+put('https://api.github.com/repos/%s/issues/7/comments?per_page=100' % repo, J([{"user": u(me), "created_at": "2026-12-10T20:00:00Z", "body": "شكراً، نشوف فيها اليوم."}, {"user": u("ahmed-ly"), "created_at": "2026-12-10T21:00:00Z", "body": "Also happens on map 8 sometimes."}, {"user": u(me), "created_at": "2026-12-11T14:30:00Z", "body": "تم الإصلاح من البلايستيشن"}]))
+put('POST https://api.github.com/repos/%s/issues/7/comments' % repo, J({"id": 1}))
+put('PATCH https://api.github.com/repos/%s/issues/7' % repo, J(dict(iss, state="closed")))
+put('POST https://api.github.com/repos/%s/issues' % repo, J({"number": 8}))
+put('https://api.github.com/repos/%s/issues/8' % repo, J({"number": 8, "title": "test from ps4", "state": "open", "user": u(me), "created_at": "2026-12-11T14:40:00Z", "body": ""}))
+put('https://api.github.com/repos/%s/issues/8/comments?per_page=100' % repo, J([]))
+def run(i, title, st, c, name="Build PS4 PKG", br="main", ev="push", n=40):
+    return {"id": i, "display_title": title, "name": name, "status": st, "conclusion": c, "head_branch": br, "event": ev, "created_at": "2026-12-11T12:0%d:00Z" % (i % 10), "run_number": n}
+put('https://api.github.com/repos/%s/actions/runs?per_page=30' % repo, J({"workflow_runs": [run(103, "Fix plane on map 9", "in_progress", None, n=42), run(102, "CI: gnu++17", "completed", "success", n=41), run(101, "Add RepoView", "completed", "failure", n=40), run(100, "Docs", "completed", "cancelled", "Godot export", n=12)]}))
+put('https://api.github.com/repos/%s/actions/runs/101' % repo, J(run(101, "Add RepoView", "completed", "failure", n=40)))
+step=lambda n, c: {"name": n, "status": "completed", "conclusion": c}
+put('https://api.github.com/repos/%s/actions/runs/101/jobs?per_page=50' % repo, J({"jobs": [{"name": "pkg", "status": "completed", "conclusion": "failure", "steps": [step("Set up job", "success"), step("Install deps", "success"), step("Host test", "success"), step("Download OpenOrbis toolchain", "success"), step("Build PKG (Piglet GPU)", "failure"), step("Upload artifact", "skipped")]}]}))
+put('POST https://api.github.com/repos/%s/actions/runs/101/rerun-failed-jobs' % repo, J({}))
+put('PUT https://api.github.com/repos/%s/contents/tools/make-lang.py' % repo, J({"content": {"sha": "newsha"}}))
 open(os.path.join(out, 'index.txt'), 'w').write('\n'.join(idx) + '\n')
 print(len(idx), 'fixtures')

@@ -93,7 +93,7 @@ static void present(const uint32_t* px, bool upload) {
 }
 
 // ================= Network (worker thread) =================
-static int httpCtx = -1; static bool sslLoose = false; static std::string gToken;
+static int httpCtx = -1; static bool sslLoose = false;
 static pthread_mutex_t qm = PTHREAD_MUTEX_INITIALIZER;
 static std::deque<Req> qIn; static std::deque<Resp> qOut;
 
@@ -108,7 +108,7 @@ static bool netInit() {
   httpCtx = sceHttpInit(mem, ssl, LIBHTTP_POOLSIZE * 4); if (httpCtx < 0) { rlog("http init 0x%x", httpCtx); return false; }
   return true;
 }
-static Resp doGet(const Req& r, bool loose) {
+static Resp doReq(const Req& r, bool loose) {
   Resp out; out.id = r.id; out.status = 0; char eb[32];
   int tpl = sceHttpCreateTemplate(httpCtx, "RepoView-PS4/1.0", ORBIS_HTTP_VERSION_1_1, 1);
   if (tpl < 0) { snprintf(eb, sizeof eb, "0x%08X", tpl); out.err = eb; return out; }
@@ -116,15 +116,18 @@ static Resp doGet(const Req& r, bool loose) {
   sceHttpSetConnectTimeOut(tpl, 15 * 1000 * 1000);
   int conn = sceHttpCreateConnectionWithURL(tpl, r.url.c_str(), true), req = -1;
   if (conn < 0) { snprintf(eb, sizeof eb, "0x%08X", conn); out.err = eb; goto done; }
-  req = sceHttpCreateRequestWithURL(conn, ORBIS_METHOD_GET, r.url.c_str(), 0);
+  req = sceHttpCreateRequestWithURL2(conn, r.method.empty() ? "GET" : r.method.c_str(), r.url.c_str(), (uint64_t)r.body.size());
   if (req < 0) { snprintf(eb, sizeof eb, "0x%08X", req); out.err = eb; goto done; }
   if (r.url.find("api.github.com") != std::string::npos) {
     sceHttpAddRequestHeader(req, "Accept", r.raw ? "application/vnd.github.raw" : "application/vnd.github+json", 0);
     sceHttpAddRequestHeader(req, "X-GitHub-Api-Version", "2022-11-28", 0);
-    if (!gToken.empty() && !loose) sceHttpAddRequestHeader(req, "Authorization", ("Bearer " + gToken).c_str(), 0);
+  } else if (r.url.find("github.com/login") != std::string::npos) {
+    sceHttpAddRequestHeader(req, "Accept", "application/json", 0);
   }
+  if (!r.body.empty()) sceHttpAddRequestHeader(req, "Content-Type", "application/json", 0);
+  if (!r.auth.empty() && !loose) sceHttpAddRequestHeader(req, "Authorization", r.auth.c_str(), 0);
   {
-    int ret = sceHttpSendRequest(req, NULL, 0);
+    int ret = sceHttpSendRequest(req, r.body.empty() ? NULL : r.body.data(), r.body.size());
     if (ret < 0) { snprintf(eb, sizeof eb, "0x%08X", ret); out.err = eb; goto done; }
     int32_t st = 0; sceHttpGetStatusCode(req, &st); out.status = st;
     static char buf[64 * 1024];
@@ -151,12 +154,13 @@ static void* netThread(void*) {
     Resp p;
     if (!ok) { p.id = r.id; p.status = 0; p.err = "net init"; }
     else {
-      p = doGet(r, sslLoose);
+      bool safe = r.auth.empty() && r.url.find("github.com/login") == std::string::npos && (r.method.empty() || r.method == "GET");
+      p = doReq(r, sslLoose && safe);
       // Old PS4 firmware may not trust newer certificate chains: retry once without verification
       // (the token is never sent on an unverified connection).
-      if (!p.err.empty() && p.status == 0 && !sslLoose) { Resp q = doGet(r, true); if (q.err.empty()) { sslLoose = true; p = q; rlog("ssl verification disabled after failure"); } }
+      if (safe && !p.err.empty() && p.status == 0 && !sslLoose) { Resp q = doReq(r, true); if (q.err.empty()) { sslLoose = true; p = q; rlog("ssl verification disabled after failure"); } }
     }
-    rlog("GET %s -> %d %s (%u bytes)", r.url.c_str(), p.status, p.err.c_str(), (unsigned)p.body.size());
+    rlog("%s %s -> %d %s (%u bytes)", r.method.c_str(), r.url.c_str(), p.status, p.err.c_str(), (unsigned)p.body.size());
     pthread_mutex_lock(&qm); qOut.push_back(p); pthread_mutex_unlock(&qm);
   }
   return NULL;
@@ -174,7 +178,7 @@ int main(int, char**) {
     sceUserServiceInitialize(&up); sceUserServiceGetInitialUser(&uid);
     scePadInit(); padH = scePadOpen(uid, 0, 0, NULL); rlog("pad %d", padH);
   }
-  static App app; app.init(DATA_DIR); gToken = app.token;
+  static App app; app.init(DATA_DIR);
   pthread_t nt; pthread_create(&nt, NULL, netThread, NULL);
 
   uint64_t last = sceKernelGetProcessTime();

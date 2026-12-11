@@ -27,7 +27,7 @@ jobs:
           sudo dpkg -i libssl1.1.deb
       - name: Host test (app logic + drawing, no PS4 needed)
         run: |
-          g++ -O1 -std=c++17 src/host.cpp -o host
+          g++ -O1 -std=c++17 -Wno-misleading-indentation '-DRV_CLIENT_ID=""' src/host.cpp -o host
           mkdir -p fx out && printf '' > fx/index.txt
           ./host fx out "D X shot:a O D D X shot:b O S X X X shot:c R1 O"
       - name: Download OpenOrbis toolchain
@@ -47,6 +47,8 @@ jobs:
           echo "OO_PS4_TOOLCHAIN=$(dirname "$LX")" >> "$GITHUB_ENV"
           chmod -R +x "$(dirname "$LX")/bin" || true
       - name: Build PKG (Piglet GPU, privileged eboot)
+        env:
+          GH_CLIENT_ID: ${{ vars.GH_CLIENT_ID }}
         run: |
           S="$OO_PS4_TOOLCHAIN/samples"; BUILD=${{ github.run_number }}; VER=$(printf "01.%02d" $((BUILD % 100))); N=repoview
           if [ ! -d "$S/piglet" ]; then
@@ -56,6 +58,8 @@ jobs:
           rm -rf "$S/$N"; cp -r "$S/piglet" "$S/$N"
           rm -rf "$S/$N/piglet" "$S/$N/assets"; mkdir -p "$S/$N/$N"
           cp src/*.h "$S/$N/$N/"; cp src/main_ps4.cpp "$S/$N/$N/main.cpp"
+          printf '#define RV_CLIENT_ID "%s"\n' "$GH_CLIENT_ID" > "$S/$N/$N/rvconfig.h"
+          sed -i 's/^#ifndef RV_CLIENT_ID/#if __has_include("rvconfig.h")\n#include "rvconfig.h"\n#endif\n#ifndef RV_CLIENT_ID/' "$S/$N/$N/app.h"
           ( cd "$S/$N"
             sed -i "s/^LIBS .*/LIBS        := -lc -lkernel -lc++ -lSceShellCoreUtil -lSceSysmodule -lSceSystemService -lScePigletv2VSH -lScePrecompiledShaders -lSceRtc -lSceUserService -lScePad -lSceNet -lSceSsl -lSceHttp/" Makefile
             sed -i "s/^EXTRAFLAGS .*/EXTRAFLAGS  := -fexceptions -fcxx-exceptions -O2 -std=gnu++17/" Makefile
