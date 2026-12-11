@@ -170,7 +170,6 @@ static void* netThread(void*) {
 int main(int, char**) {
   mkdir(DATA_DIR, 0777);
   rlog("== RepoView %s start ==", VERSION_STR);
-  if (!glInit()) { rlog("glInit FAILED"); for (;;) sceKernelUsleep(100000); }
   int uid = 0, padH = -1;
   {
     int m1 = sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE), m2 = sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_PAD);
@@ -179,6 +178,7 @@ int main(int, char**) {
     int u = sceUserServiceInitialize(&up); int g = sceUserServiceGetInitialUser(&uid); rlog("userservice 0x%x user 0x%x uid %d", (unsigned)u, (unsigned)g, uid);
     int pi = scePadInit(); padH = scePadOpen(uid, 0, 0, NULL); rlog("padinit 0x%x open %d", (unsigned)pi, padH);
   }
+  if (!glInit()) { rlog("glInit FAILED"); for (;;) sceKernelUsleep(100000); }
   static App app; app.init(DATA_DIR);
   pthread_t nt; pthread_create(&nt, NULL, netThread, NULL);
 
