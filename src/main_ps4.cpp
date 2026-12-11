@@ -56,7 +56,7 @@ static bool glInit() {
   EGLConfig cfg; EGLint nc = 0, maj = 0, mi = 0;
   gD = eglGetDisplay(EGL_DEFAULT_DISPLAY); if (gD == EGL_NO_DISPLAY) { rlog("no display"); return false; }
   if (!eglInitialize(gD, &maj, &mi)) { rlog("egl init fail 0x%x", eglGetError()); return false; }
-  eglBindAPI(EGL_OPENGL_ES_API); eglSwapInterval(gD, 1);
+  eglBindAPI(EGL_OPENGL_ES_API); eglSwapInterval(gD, 0);
   if (!eglChooseConfig(gD, at, &cfg, 1, &nc) || nc < 1) { rlog("choose config fail"); return false; }
   gS = eglCreateWindowSurface(gD, cfg, &w, wa); if (gS == EGL_NO_SURFACE) { rlog("surface fail 0x%x", eglGetError()); return false; }
   gC = eglCreateContext(gD, cfg, EGL_NO_CONTEXT, ca); if (gC == EGL_NO_CONTEXT) { rlog("context fail"); return false; }
@@ -225,8 +225,9 @@ int main(int, char**) {
       app.cv.fill(0, 1040, 1100, 40, 0xFF000000); app.cv.text(FONT_S, 20, 1046, t, 0xFF00FFFF); up = true; overlay = true;
     } else if (everInput && overlay) { app.dirty = true; overlay = false; }
     if (hb) rlog("frame %d presenting up=%d", frame, (int)up);
-    present(app.cv.px.data(), up); // vsync paces the loop
+    present(app.cv.px.data(), up); 
     if (hb) rlog("frame %d presented", frame);
+    { uint64_t e = sceKernelGetProcessTime() - now; if (e < 16000) sceKernelUsleep(16000 - (unsigned)e); } // ~60 fps pacing (swap interval is 0)
   }
   return 0;
 }
