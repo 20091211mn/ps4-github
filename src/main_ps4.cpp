@@ -173,18 +173,31 @@ int main(int, char**) {
   if (!glInit()) { rlog("glInit FAILED"); for (;;) sceKernelUsleep(100000); }
   int uid = 0, padH = -1;
   {
-    sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE); sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_PAD);
+    int m1 = sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE), m2 = sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_PAD);
+    rlog("modules 0x%x 0x%x", (unsigned)m1, (unsigned)m2);
     OrbisUserServiceInitializeParams up; up.priority = ORBIS_KERNEL_PRIO_FIFO_LOWEST;
-    sceUserServiceInitialize(&up); sceUserServiceGetInitialUser(&uid);
-    scePadInit(); padH = scePadOpen(uid, 0, 0, NULL); rlog("pad %d", padH);
+    int u = sceUserServiceInitialize(&up); int g = sceUserServiceGetInitialUser(&uid); rlog("userservice 0x%x user 0x%x uid %d", (unsigned)u, (unsigned)g, uid);
+    int pi = scePadInit(); padH = scePadOpen(uid, 0, 0, NULL); rlog("padinit 0x%x open %d", (unsigned)pi, padH);
   }
   static App app; app.init(DATA_DIR);
   pthread_t nt; pthread_create(&nt, NULL, netThread, NULL);
 
   uint64_t last = sceKernelGetProcessTime();
+  bool everInput = false, overlay = false; int frame = 0, lastRet = 0, tries = 0; unsigned lastBtn = 0; int connectedN = 0;
   for (;;) {
+    frame++;
     OrbisPadData pd; memset(&pd, 0, sizeof pd);
-    if (padH >= 0) scePadReadState(padH, &pd); else padH = scePadOpen(uid, 0, 0, NULL);
+    if (padH >= 0) lastRet = scePadReadState(padH, &pd);
+    // no input yet: keep trying other users (system user 0xFF, every logged-in user) and other pad indexes
+    if (!everInput && frame % 90 == 0) {
+      static const int cand[] = {-1, 0xFF, 1, 2, 3, 4};
+      OrbisUserServiceLoginUserIdList ul; memset(&ul, 0xFF, sizeof ul); sceUserServiceGetLoginUserIdList(&ul);
+      int n = tries++ % 6, u = cand[n]; if (u == -1) u = uid; if (n >= 2 && n - 2 < 4 && ul.userId[n - 2] != -1) u = ul.userId[n - 2];
+      if (padH >= 0 && (!pd.connected)) { scePadClose(padH); padH = -1; }
+      if (padH < 0) { padH = scePadOpen(u, 0, 0, NULL); rlog("reopen pad user %d -> %d", u, padH); }
+    }
+    if (pd.connected) connectedN++;
+    lastBtn = pd.buttons;
     uint32_t b = pd.buttons, h = 0;
     if (b & ORBIS_PAD_BUTTON_UP) h |= B_UP; if (b & ORBIS_PAD_BUTTON_DOWN) h |= B_DOWN;
     if (b & ORBIS_PAD_BUTTON_LEFT) h |= B_LEFT; if (b & ORBIS_PAD_BUTTON_RIGHT) h |= B_RIGHT;
@@ -197,6 +210,7 @@ int main(int, char**) {
       int sx = (int)pd.leftStick.x - 128, sy = (int)pd.leftStick.y - 128;
       if (sy < -80) h |= B_UP; if (sy > 80) h |= B_DOWN; if (sx < -80) h |= B_LEFT; if (sx > 80) h |= B_RIGHT;
     }
+    if (h && !everInput) { everInput = true; rlog("first input 0x%x pad %d", (unsigned)b, padH); }
     uint64_t now = sceKernelGetProcessTime(); float dt = (now - last) / 1e6f; last = now; if (dt > 0.1f) dt = 0.1f;
     app.update(h, dt);
     pthread_mutex_lock(&qm);
@@ -204,7 +218,11 @@ int main(int, char**) {
     std::deque<Resp> got; got.swap(qOut);
     pthread_mutex_unlock(&qm);
     for (auto& r : got) app.onResponse(r);
-    bool up = app.dirty; if (up) app.render();
+    bool up = app.dirty; if (up) { app.render(); overlay = false; }
+    if (!everInput && frame > 120) { // diagnostics on screen until the first button press
+      char t[160]; snprintf(t, sizeof t, "pad=%d ret=0x%x connected=%d btn=0x%x  press any button", padH, (unsigned)lastRet, connectedN, lastBtn);
+      app.cv.fill(0, 1040, 1100, 40, 0xFF000000); app.cv.text(FONT_S, 20, 1046, t, 0xFF00FFFF); up = true; overlay = true;
+    } else if (everInput && overlay) { app.dirty = true; overlay = false; }
     present(app.cv.px.data(), up); // vsync paces the loop
   }
   return 0;
