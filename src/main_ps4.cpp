@@ -1,0 +1,207 @@
+// RepoView for PS4 (OpenOrbis homebrew).
+// The UI is drawn by the CPU into a 1920x1080 buffer; Piglet (GLES2 on the PS4 GPU) shows it.
+// Networking (sceHttp + sceSsl) runs on a worker thread so the UI never freezes.
+// GPU setup and pad init follow the war project's native/src/main_ps4.cpp, which runs on real hardware.
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdarg.h>
+#include <sys/stat.h>
+#include <pthread.h>
+#include <string>
+#include <orbis/libkernel.h>
+#include <orbis/Pigletv2VSH.h>
+#include <orbis/SystemService.h>
+#include <orbis/Sysmodule.h>
+#include <orbis/Pad.h>
+#include <orbis/UserService.h>
+#include <orbis/Http.h>
+#include <orbis/Ssl.h>
+#include <orbis/Net.h>
+#include "app.h"
+
+#define OUT_W 1920
+#define OUT_H 1080
+static const char* DATA_DIR = "/data/repoview";
+
+static void rlog(const char* f, ...) {
+  FILE* fp = fopen("/data/repoview/log.txt", "a"); if (!fp) return;
+  va_list a; va_start(a, f); vfprintf(fp, f, a); va_end(a); fputc('\n', fp); fclose(fp);
+}
+
+// ================= GPU (Piglet) =================
+struct NikShader { char* ident; unsigned char hash[16]; uint64_t len; unsigned char* code; };
+extern "C" NikShader scePrecompiledShaderEntries[];
+static EGLDisplay gD = EGL_NO_DISPLAY; static EGLSurface gS = EGL_NO_SURFACE; static EGLContext gC = EGL_NO_CONTEXT;
+static GLuint gTex = 0, gProg = 0; static GLint uMV = -1, uPR = -1, uTS = -1, uSam = -1, uOp = -1, aV = -1;
+
+static bool fetchSh(const char* n, unsigned char*& p, uint64_t& l) {
+  for (NikShader* e = scePrecompiledShaderEntries; e->ident; ++e) if (!strcmp(n, e->ident)) { p = e->code; l = e->len; return true; }
+  return false;
+}
+static bool glInit() {
+  int mret = 0; const char* rw = sceKernelGetFsSandboxRandomWord(); std::string pre = std::string("/") + (rw ? rw : "") + "/common/lib/";
+  if ((int)sceKernelLoadStartModule((pre + "libScePigletv2VSH.sprx").c_str(), 0, NULL, 0, NULL, &mret) < 0) { rlog("piglet load fail"); return false; }
+  if ((int)sceKernelLoadStartModule((pre + "libScePrecompiledShaders.sprx").c_str(), 0, NULL, 0, NULL, &mret) < 0) { rlog("shaders load fail"); return false; }
+  OrbisPglConfig c; memset(&c, 0, sizeof(c)); c.size = sizeof(c);
+  c.flags = ORBIS_PGL_FLAGS_USE_COMPOSITE_EXT | ORBIS_PGL_FLAGS_USE_FLEXIBLE_MEMORY | 0x60; c.processOrder = 1;
+  c.systemSharedMemorySize = 64 * 1024 * 1024; c.videoSharedMemorySize = 128 * 1024 * 1024; c.maxMappedFlexibleMemory = 64 * 1024 * 1024;
+  c.drawCommandBufferSize = 1 * 1024 * 1024; c.lcueResourceBufferSize = 1 * 1024 * 1024;
+  c.dbgPosCmd_0x40 = OUT_W; c.dbgPosCmd_0x44 = OUT_H; c.dbgPosCmd_0x48 = 0; c.dbgPosCmd_0x4C = 0; c.unk_0x5C = 2;
+  if (!scePigletSetConfigurationVSH(&c)) { rlog("piglet config fail"); return false; }
+  OrbisPglWindow w = {0, (khronos_uint32_t)OUT_W, (khronos_uint32_t)OUT_H};
+  EGLint at[] = {EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_DEPTH_SIZE, 0, EGL_STENCIL_SIZE, 0, EGL_SAMPLE_BUFFERS, 0, EGL_SAMPLES, 0,
+                 EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_NONE};
+  const EGLint ca[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE}; const EGLint wa[] = {EGL_RENDER_BUFFER, EGL_BACK_BUFFER, EGL_NONE};
+  EGLConfig cfg; EGLint nc = 0, maj = 0, mi = 0;
+  gD = eglGetDisplay(EGL_DEFAULT_DISPLAY); if (gD == EGL_NO_DISPLAY) { rlog("no display"); return false; }
+  if (!eglInitialize(gD, &maj, &mi)) { rlog("egl init fail 0x%x", eglGetError()); return false; }
+  eglBindAPI(EGL_OPENGL_ES_API); eglSwapInterval(gD, 1);
+  if (!eglChooseConfig(gD, at, &cfg, 1, &nc) || nc < 1) { rlog("choose config fail"); return false; }
+  gS = eglCreateWindowSurface(gD, cfg, &w, wa); if (gS == EGL_NO_SURFACE) { rlog("surface fail 0x%x", eglGetError()); return false; }
+  gC = eglCreateContext(gD, cfg, EGL_NO_CONTEXT, ca); if (gC == EGL_NO_CONTEXT) { rlog("context fail"); return false; }
+  if (!eglMakeCurrent(gD, gS, gS, gC)) { rlog("makecurrent fail"); return false; }
+  sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_SYSTEM_SERVICE); sceSystemServiceHideSplashScreen();
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1); glGenTextures(1, &gTex); glBindTexture(GL_TEXTURE_2D, gTex);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, OUT_W, OUT_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  unsigned char *vp, *fp; uint64_t vl, fl;
+  if (!fetchSh("texmap/v_2.vert", vp, vl) || !fetchSh("texmap/f_2.frag", fp, fl)) { rlog("shader entries missing"); return false; }
+  GLuint fs = glCreateShader(GL_FRAGMENT_SHADER), vs = glCreateShader(GL_VERTEX_SHADER); gProg = glCreateProgram();
+  glShaderBinary(1, &vs, 0, vp, vl); glShaderBinary(1, &fs, 0, fp, fl); glAttachShader(gProg, vs); glAttachShader(gProg, fs); glLinkProgram(gProg);
+  if (glGetError()) { rlog("shader link fail"); return false; }
+  uMV = glGetUniformLocation(gProg, "u_modelViewMatrix"); uPR = glGetUniformLocation(gProg, "u_projectionMatrix"); uTS = glGetUniformLocation(gProg, "u_textureSpaceMatrix");
+  uSam = glGetUniformLocation(gProg, "s_sampler"); uOp = glGetUniformLocation(gProg, "u_opacity"); aV = glGetAttribLocation(gProg, "a_vertex");
+  if (uMV < 0 || uPR < 0 || uTS < 0 || uSam < 0 || uOp < 0 || aV < 0) { rlog("uniform lookup fail"); return false; }
+  rlog("gpu ok");
+  return true;
+}
+static void present(const uint32_t* px, bool upload) {
+  glViewport(0, 0, OUT_W, OUT_H); glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT);
+  glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND);
+  glBindTexture(GL_TEXTURE_2D, gTex);
+  if (upload) glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, OUT_W, OUT_H, GL_RGBA, GL_UNSIGNED_BYTE, px);
+  static const GLfloat v[] = {0, 1, 0, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1, 1, 1, 0, 1, 0};
+  GLfloat id[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  GLfloat mv[16] = {(GLfloat)OUT_W, 0, 0, 0, 0, (GLfloat)OUT_H, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  GLfloat pr[16] = {2.f / OUT_W, 0, 0, 0, 0, -2.f / OUT_H, 0, 0, 0, 0, -1, 0, -1, 1, 0, 1};
+  glUseProgram(gProg); glUniform1f(uOp, 1.f); glUniformMatrix4fv(uMV, 1, GL_FALSE, mv); glUniformMatrix4fv(uPR, 1, GL_FALSE, pr); glUniformMatrix4fv(uTS, 1, GL_FALSE, id);
+  glVertexAttribPointer(aV, 4, GL_FLOAT, GL_FALSE, 4 * sizeof(GLfloat), v); glEnableVertexAttribArray(aV);
+  glActiveTexture(GL_TEXTURE0); glUniform1i(uSam, 0); glDrawArrays(GL_TRIANGLES, 0, 6);
+  eglSwapBuffers(gD, gS);
+}
+
+// ================= Network (worker thread) =================
+static int httpCtx = -1; static bool sslLoose = false; static std::string gToken;
+static pthread_mutex_t qm = PTHREAD_MUTEX_INITIALIZER;
+static std::deque<Req> qIn; static std::deque<Resp> qOut;
+
+static int acceptAnyCert(int, unsigned int, void* const[], int, void*) { return 1; }
+static bool netInit() {
+  if (sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_NET) < 0) return false;
+  if (sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_HTTP) < 0) return false;
+  if (sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_SSL) < 0) return false;
+  sceNetInit();
+  int mem = sceNetPoolCreate("repoview", 64 * 1024, 0); if (mem < 0) { rlog("net pool 0x%x", mem); return false; }
+  int ssl = sceSslInit(SSL_POOLSIZE * 4); if (ssl < 0) { rlog("ssl init 0x%x", ssl); return false; }
+  httpCtx = sceHttpInit(mem, ssl, LIBHTTP_POOLSIZE * 4); if (httpCtx < 0) { rlog("http init 0x%x", httpCtx); return false; }
+  return true;
+}
+static Resp doGet(const Req& r, bool loose) {
+  Resp out; out.id = r.id; out.status = 0; char eb[32];
+  int tpl = sceHttpCreateTemplate(httpCtx, "RepoView-PS4/1.0", ORBIS_HTTP_VERSION_1_1, 1);
+  if (tpl < 0) { snprintf(eb, sizeof eb, "0x%08X", tpl); out.err = eb; return out; }
+  if (loose) sceHttpsSetSslCallback(tpl, acceptAnyCert, NULL);
+  sceHttpSetConnectTimeOut(tpl, 15 * 1000 * 1000);
+  int conn = sceHttpCreateConnectionWithURL(tpl, r.url.c_str(), true), req = -1;
+  if (conn < 0) { snprintf(eb, sizeof eb, "0x%08X", conn); out.err = eb; goto done; }
+  req = sceHttpCreateRequestWithURL(conn, ORBIS_METHOD_GET, r.url.c_str(), 0);
+  if (req < 0) { snprintf(eb, sizeof eb, "0x%08X", req); out.err = eb; goto done; }
+  if (r.url.find("api.github.com") != std::string::npos) {
+    sceHttpAddRequestHeader(req, "Accept", r.raw ? "application/vnd.github.raw" : "application/vnd.github+json", 0);
+    sceHttpAddRequestHeader(req, "X-GitHub-Api-Version", "2022-11-28", 0);
+    if (!gToken.empty() && !loose) sceHttpAddRequestHeader(req, "Authorization", ("Bearer " + gToken).c_str(), 0);
+  }
+  {
+    int ret = sceHttpSendRequest(req, NULL, 0);
+    if (ret < 0) { snprintf(eb, sizeof eb, "0x%08X", ret); out.err = eb; goto done; }
+    int32_t st = 0; sceHttpGetStatusCode(req, &st); out.status = st;
+    static char buf[64 * 1024];
+    for (;;) {
+      int n = sceHttpReadData(req, buf, sizeof buf);
+      if (n < 0) { snprintf(eb, sizeof eb, "0x%08X", n); out.err = eb; break; }
+      if (n == 0) break;
+      out.body.append(buf, n);
+      if (out.body.size() > 4 * 1024 * 1024) break;
+    }
+  }
+done:
+  if (req >= 0) sceHttpDeleteRequest(req);
+  if (conn >= 0) sceHttpDeleteConnection(conn);
+  sceHttpDeleteTemplate(tpl);
+  return out;
+}
+static void* netThread(void*) {
+  bool ok = netInit(); rlog("net init %d", (int)ok);
+  for (;;) {
+    Req r; bool have = false;
+    pthread_mutex_lock(&qm); if (!qIn.empty()) { r = qIn.front(); qIn.pop_front(); have = true; } pthread_mutex_unlock(&qm);
+    if (!have) { sceKernelUsleep(10000); continue; }
+    Resp p;
+    if (!ok) { p.id = r.id; p.status = 0; p.err = "net init"; }
+    else {
+      p = doGet(r, sslLoose);
+      // Old PS4 firmware may not trust newer certificate chains: retry once without verification
+      // (the token is never sent on an unverified connection).
+      if (!p.err.empty() && p.status == 0 && !sslLoose) { Resp q = doGet(r, true); if (q.err.empty()) { sslLoose = true; p = q; rlog("ssl verification disabled after failure"); } }
+    }
+    rlog("GET %s -> %d %s (%u bytes)", r.url.c_str(), p.status, p.err.c_str(), (unsigned)p.body.size());
+    pthread_mutex_lock(&qm); qOut.push_back(p); pthread_mutex_unlock(&qm);
+  }
+  return NULL;
+}
+
+// ================= main =================
+int main(int, char**) {
+  mkdir(DATA_DIR, 0777);
+  rlog("== RepoView %s start ==", VERSION_STR);
+  if (!glInit()) { rlog("glInit FAILED"); for (;;) sceKernelUsleep(100000); }
+  int uid = 0, padH = -1;
+  {
+    sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE); sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_PAD);
+    OrbisUserServiceInitializeParams up; up.priority = ORBIS_KERNEL_PRIO_FIFO_LOWEST;
+    sceUserServiceInitialize(&up); sceUserServiceGetInitialUser(&uid);
+    scePadInit(); padH = scePadOpen(uid, 0, 0, NULL); rlog("pad %d", padH);
+  }
+  static App app; app.init(DATA_DIR); gToken = app.token;
+  pthread_t nt; pthread_create(&nt, NULL, netThread, NULL);
+
+  uint64_t last = sceKernelGetProcessTime();
+  for (;;) {
+    OrbisPadData pd; memset(&pd, 0, sizeof pd);
+    if (padH >= 0) scePadReadState(padH, &pd); else padH = scePadOpen(uid, 0, 0, NULL);
+    uint32_t b = pd.buttons, h = 0;
+    if (b & ORBIS_PAD_BUTTON_UP) h |= B_UP; if (b & ORBIS_PAD_BUTTON_DOWN) h |= B_DOWN;
+    if (b & ORBIS_PAD_BUTTON_LEFT) h |= B_LEFT; if (b & ORBIS_PAD_BUTTON_RIGHT) h |= B_RIGHT;
+    if (b & ORBIS_PAD_BUTTON_CROSS) h |= B_CROSS; if (b & ORBIS_PAD_BUTTON_CIRCLE) h |= B_CIRCLE;
+    if (b & ORBIS_PAD_BUTTON_TRIANGLE) h |= B_TRI; if (b & ORBIS_PAD_BUTTON_SQUARE) h |= B_SQUARE;
+    if (b & ORBIS_PAD_BUTTON_L1) h |= B_L1; if (b & ORBIS_PAD_BUTTON_R1) h |= B_R1;
+    if (b & ORBIS_PAD_BUTTON_L2) h |= B_L2; if (b & ORBIS_PAD_BUTTON_R2) h |= B_R2;
+    if (b & ORBIS_PAD_BUTTON_OPTIONS) h |= B_OPTIONS;
+    if (pd.connected) { // left stick works like the d-pad
+      int sx = (int)pd.leftStick.x - 128, sy = (int)pd.leftStick.y - 128;
+      if (sy < -80) h |= B_UP; if (sy > 80) h |= B_DOWN; if (sx < -80) h |= B_LEFT; if (sx > 80) h |= B_RIGHT;
+    }
+    uint64_t now = sceKernelGetProcessTime(); float dt = (now - last) / 1e6f; last = now; if (dt > 0.1f) dt = 0.1f;
+    app.update(h, dt);
+    pthread_mutex_lock(&qm);
+    while (!app.out.empty()) { qIn.push_back(app.out.front()); app.out.pop_front(); }
+    std::deque<Resp> got; got.swap(qOut);
+    pthread_mutex_unlock(&qm);
+    for (auto& r : got) app.onResponse(r);
+    bool up = app.dirty; if (up) app.render();
+    present(app.cv.px.data(), up); // vsync paces the loop
+  }
+  return 0;
+}
