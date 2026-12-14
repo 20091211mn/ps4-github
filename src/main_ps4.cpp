@@ -95,7 +95,7 @@ static void present(const uint32_t* px, bool upload) {
 }
 
 // ================= Network (worker thread) =================
-static int httpCtx = -1; static bool sslLoose = false;
+static int httpCtx = -1; static int sslLoose = 0;
 static pthread_mutex_t qm = PTHREAD_MUTEX_INITIALIZER;
 static std::deque<Req> qIn; static std::deque<Resp> qOut;
 
@@ -125,11 +125,13 @@ static bool netInit() {
   }
   return true;
 }
-static Resp doReq(const Req& r, bool loose) {
+static Resp doReq(const Req& r, int mode) {
+  bool loose = mode != 0;
   Resp out; out.id = r.id; out.status = 0; char eb[32];
   int tpl = sceHttpCreateTemplate(httpCtx, "RepoView-PS4/1.0", ORBIS_HTTP_VERSION_1_1, 1);
   if (tpl < 0) { snprintf(eb, sizeof eb, "0x%08X", tpl); out.err = eb; return out; }
-  if (loose) sceHttpsSetSslCallback(tpl, acceptAnyCert, NULL);
+  if (mode == 1) sceHttpsSetSslCallback(tpl, acceptAnyCert, NULL);
+  if (mode == 2) { int dr = sceHttpsDisableOption(tpl, 0x1F); if (dr != 0) rlog("disable ssl options -> 0x%x", (unsigned)dr); }
   sceHttpSetConnectTimeOut(tpl, 15 * 1000 * 1000); sceHttpSetSendTimeOut(tpl, 30 * 1000 * 1000); sceHttpSetResolveTimeOut(tpl, 15 * 1000 * 1000);
   int conn = sceHttpCreateConnectionWithURL(tpl, r.url.c_str(), true), req = -1;
   if (conn < 0) { snprintf(eb, sizeof eb, "0x%08X", conn); out.err = eb; goto done; }
@@ -172,9 +174,16 @@ static void* netThread(void*) {
     if (!ok) { p.id = r.id; p.status = 0; p.err = "net init"; }
     else {
       p = doReq(r, sslLoose);
-      // The console's TLS stack rejects GitHub's certificate chain (0x80431073). Retry once without verification,
-      // and remember it so the UI can warn the user (a notice is shown on the login screen).
-      if (!p.err.empty() && p.status == 0 && !sslLoose) { Resp q = doReq(r, true); if (q.err.empty()) { sslLoose = true; p = q; rlog("ssl verification disabled after failure"); } }
+      // The console's TLS stack may reject GitHub's certificate chain (0x80431073). Retry without verification
+      // (two different ways) and remember what worked so the UI can warn the user.
+      if (!p.err.empty() && p.status == 0 && !sslLoose) {
+        for (int m = 1; m <= 2; m++) { Resp q = doReq(r, m); rlog("retry mode %d -> status %d err %s", m, q.status, q.err.c_str()); if (q.err.empty()) { sslLoose = m; p = q; break; } }
+        if (!sslLoose && r.method == "POST") { // diagnostics: is it the host or the POST?
+          Req g; g.id = 0; g.method = "GET"; g.url = "https://github.com/login/device"; Resp a1 = doReq(g, 1); rlog("probe GET github.com cb -> %d %s", a1.status, a1.err.c_str());
+          Resp a2 = doReq(g, 2); rlog("probe GET github.com opt -> %d %s", a2.status, a2.err.c_str());
+          Req m2; m2.id = 0; m2.method = "POST"; m2.url = "https://api.github.com/markdown"; m2.body = "{\"text\":\"x\"}"; Resp a3 = doReq(m2, 0); rlog("probe POST api markdown strict -> %d %s", a3.status, a3.err.c_str());
+        }
+      }
     }
     rlog("%s %s -> %d %s (%u bytes)", r.method.c_str(), r.url.c_str(), p.status, p.err.c_str(), (unsigned)p.body.size());
     pthread_mutex_lock(&qm); qOut.push_back(p); pthread_mutex_unlock(&qm);
@@ -185,7 +194,7 @@ static void* netThread(void*) {
 // ================= main =================
 int main(int, char**) {
   mkdir(DATA_DIR, 0777);
-  rlog("== RepoView %s start ==", VERSION_STR);
+  rlog("== RepoView %s start (built %s %s) ==", VERSION_STR, __DATE__, __TIME__);
   int uid = 0, padH = -1;
   {
     int m1 = sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_USER_SERVICE), m2 = sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_PAD);
@@ -229,7 +238,7 @@ int main(int, char**) {
     }
     if (h && !everInput) { everInput = true; rlog("first input 0x%x pad %d", (unsigned)b, padH); }
     uint64_t now = sceKernelGetProcessTime(); float dt = (now - last) / 1e6f; last = now; if (dt > 0.1f) dt = 0.1f;
-    app.insecure = sslLoose; app.update(h, dt); if (hb) rlog("frame %d updated", frame);
+    app.insecure = sslLoose != 0; app.update(h, dt); if (hb) rlog("frame %d updated", frame);
     pthread_mutex_lock(&qm);
     while (!app.out.empty()) { qIn.push_back(app.out.front()); app.out.pop_front(); }
     std::deque<Resp> got; got.swap(qOut);
