@@ -95,7 +95,7 @@ struct Screen {
   struct Again { std::string method, url, body; int purpose; bool raw; }; std::vector<Again> reqs; // for retry
 };
 
-enum KbTarget { K_QUERY, K_LINE, K_COMMIT, K_COMMENT, K_ISSUE_TITLE, K_ISSUE_BODY };
+enum KbTarget { K_QUERY, K_LINE, K_COMMIT, K_COMMENT, K_ISSUE_TITLE, K_ISSUE_BODY, K_TOKEN };
 
 struct App {
   static const int W = 1920, H = 1080, MX = 110, TOP = 210, BOT = 965;
@@ -382,7 +382,7 @@ struct App {
     auto add = [&](int icon, const std::string& t, const std::string& sub, const std::string& key) { Item it; it.icon = icon; it.title = t; it.sub = sub; it.key = key; h.items.push_back(it); };
     add(I_EDIT, query.empty() ? "(فارغ)" : query, "اضغط X باش تكتب اسم مستخدم أو مستودع أو كلمة بحث", "#edit");
     if (loggedIn()) add(I_REPO, "مستودعاتي", login.empty() ? "كل مستودعاتك، حتى الخاصة" : "@" + login + "  \xC2\xB7  كل مستودعاتك، حتى الخاصة", "#mine");
-    else add(I_KEY, "تسجيل الدخول بحساب GitHub", "باش تعدّل وتفتح Issues وتشغّل Actions", "#login");
+    else { add(I_KEY, "تسجيل الدخول بحساب GitHub", "باش تعدّل وتفتح Issues وتشغّل Actions", "#login"); add(I_KEY, "تسجيل الدخول بتوكن", "لو الكود ما اشتغلش: الصق توكن شخصي (ghp_ أو github_pat_)", "#token"); }
     add(I_USER, "افتح حساب مستخدم", "يعرض كل مستودعات الحساب", "#user");
     add(I_REPO, "افتح مستودع", "اكتب الاسم هكي: user/repo", "#repo");
     add(I_SEARCH, "ابحث عن مستودعات", "بحث في كل GitHub", "#search");
@@ -468,6 +468,7 @@ struct App {
       if (it.key == "#edit") { openKb(K_QUERY, "اكتب الاسم", query, false); return; }
       if (it.key == "#popular") { openSearch("", true); return; }
       if (it.key == "#login") { startLogin(); return; }
+      if (it.key == "#token") { openKb(K_TOKEN, "اكتب التوكن الشخصي", "", false); return; }
       if (it.key == "#mine") { openMine(); return; }
       if (it.key == "#logout") { logout(); return; }
       if (it.key.rfind("u:", 0) == 0) { openUser(it.key.substr(2)); return; }
@@ -546,6 +547,7 @@ struct App {
     Screen* s = byUid(kbScreen); if (!s) return;
     switch (kbTarget) {
       case K_QUERY: query = trimS(txt); saveState(); buildHome(); break;
+      case K_TOKEN: { std::string t = trimS(txt); if (t.size() < 20) { showToast("التوكن قصير. تأكد منه."); return; } token = t; writeFile(dataDir + "/token.txt", token); buildHome(); get(st[0], "https://api.github.com/user", P_ME); showToast("نتحقق من التوكن..."); break; }
       case K_LINE: if (s->cur < (int)s->src.size() && s->src[s->cur] != txt) { s->src[s->cur] = txt; s->modified = true; } break;
       case K_COMMIT: if (trimS(txt).empty()) { showToast("رسالة الحفظ ما تنفعش فاضية."); return; } saveFile(*s, trimS(txt)); break;
       case K_COMMENT: if (trimS(txt).empty()) return; request(*s, "POST", issueUrl(*s) + "/comments", "{\"body\":" + jstr(txt) + "}", P_COMMENT); showToast("جاري الإرسال..."); break;
