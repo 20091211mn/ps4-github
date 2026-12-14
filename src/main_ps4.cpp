@@ -113,7 +113,7 @@ static Resp doReq(const Req& r, bool loose) {
   int tpl = sceHttpCreateTemplate(httpCtx, "RepoView-PS4/1.0", ORBIS_HTTP_VERSION_1_1, 1);
   if (tpl < 0) { snprintf(eb, sizeof eb, "0x%08X", tpl); out.err = eb; return out; }
   if (loose) sceHttpsSetSslCallback(tpl, acceptAnyCert, NULL);
-  sceHttpSetConnectTimeOut(tpl, 15 * 1000 * 1000);
+  sceHttpSetConnectTimeOut(tpl, 15 * 1000 * 1000); sceHttpSetSendTimeOut(tpl, 30 * 1000 * 1000); sceHttpSetResolveTimeOut(tpl, 15 * 1000 * 1000);
   int conn = sceHttpCreateConnectionWithURL(tpl, r.url.c_str(), true), req = -1;
   if (conn < 0) { snprintf(eb, sizeof eb, "0x%08X", conn); out.err = eb; goto done; }
   req = sceHttpCreateRequestWithURL2(conn, r.method.empty() ? "GET" : r.method.c_str(), r.url.c_str(), (uint64_t)r.body.size());

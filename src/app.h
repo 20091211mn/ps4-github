@@ -159,6 +159,11 @@ struct App {
     if (r.status == 422) return "الطلب مرفوض (422).";
     return "خطأ من الخادم (HTTP " + itos(r.status) + ")";
   }
+  std::string httpErrD(const Resp& r, int purpose) { // + GitHub's own message and the status code, to make problems diagnosable
+    std::string e = httpErr(r, purpose);
+    if (r.err.empty()) { std::string m; JVal j; if (parseJson(r.body, j)) m = j["message"].str(); if (m.size() > 70) m.resize(70); e += " [" + itos(r.status) + (m.empty() ? "" : ": " + m) + "]"; }
+    return e;
+  }
   void onResponse(const Resp& r) {
     dirty = true; int purpose = -1, uid = 0;
     for (size_t i = 0; i < pend.size(); i++) if (pend[i].id == r.id) { purpose = pend[i].purpose; uid = pend[i].uid; pend.erase(pend.begin() + i); break; }
@@ -170,8 +175,8 @@ struct App {
       if (purpose == P_ME) return;
       if (purpose == P_README && s->k == S_DIR) return;
       if (purpose == P_RUN || (purpose == P_REPO && s->k == S_RUNS)) return;
-      if (isWrite(purpose)) { showToast(httpErr(r, purpose)); return; }
-      s->err = httpErr(r, purpose); return;
+      if (isWrite(purpose)) { showToast(httpErrD(r, purpose)); return; }
+      s->err = httpErrD(r, purpose); return;
     }
     if (purpose == P_FILE || purpose == P_README) { if (s->k == S_FILE) { s->src = splitLines(r.body); s->trailingNl = !r.body.empty() && r.body.back() == '\n'; if (s->trailingNl) s->src.pop_back(); setFile(*s, r.body); } return; }
     JVal j; if (!parseJson(r.body, j)) { s->err = "رد غير مفهوم من الخادم."; return; }
@@ -393,7 +398,7 @@ struct App {
   void openMine() { Screen& s = push(S_LIST, "مستودعاتي", "@" + login); get(s, "https://api.github.com/user/repos?sort=updated&per_page=100&affiliation=owner,collaborator", P_MYREPOS); }
   void openSearch(std::string q, bool popular) {
     Screen& s = push(S_LIST, popular ? "الأكثر نجوماً" : "نتائج البحث: " + q, popular ? "" : "بحث في GitHub");
-    std::string url = popular ? "https://api.github.com/search/repositories?q=stars:%3E100000&sort=stars&order=desc&per_page=60" : "https://api.github.com/search/repositories?q=" + urlEnc(q) + "&per_page=60";
+    std::string url = popular ? "https://api.github.com/search/repositories?q=stars:%3E100000&sort=stars&order=desc&per_page=30" : "https://api.github.com/search/repositories?q=" + urlEnc(q) + "&per_page=30";
     get(s, url, P_SEARCH);
   }
   void openRepo(std::string full, const std::string& path = "") {
