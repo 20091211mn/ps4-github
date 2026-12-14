@@ -58,7 +58,7 @@ jobs:
           rm -rf "$S/$N"; cp -r "$S/piglet" "$S/$N"
           rm -rf "$S/$N/piglet" "$S/$N/assets"; mkdir -p "$S/$N/$N"
           cp src/*.h "$S/$N/$N/"; cp src/main_ps4.cpp "$S/$N/$N/main.cpp"
-          printf '#define RV_CLIENT_ID "%s"\n' "$GH_CLIENT_ID" > "$S/$N/$N/rvconfig.h"
+          printf '#define RV_CLIENT_ID "%s"\n' "${GH_CLIENT_ID:-Ov23liq3HAtGto4oGuYE}" > "$S/$N/$N/rvconfig.h"
           sed -i 's/^#ifndef RV_CLIENT_ID/#if __has_include("rvconfig.h")\n#include "rvconfig.h"\n#endif\n#ifndef RV_CLIENT_ID/' "$S/$N/$N/app.h"
           ( cd "$S/$N"
             sed -i "s/^LIBS .*/LIBS        := -lc -lkernel -lc++ -lSceShellCoreUtil -lSceSysmodule -lSceSystemService -lScePigletv2VSH -lScePrecompiledShaders -lSceRtc -lSceUserService -lScePad -lSceNet -lSceSsl -lSceHttp/" Makefile
