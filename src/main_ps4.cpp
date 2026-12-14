@@ -99,7 +99,7 @@ static int httpCtx = -1; static bool sslLoose = false;
 static pthread_mutex_t qm = PTHREAD_MUTEX_INITIALIZER;
 static std::deque<Req> qIn; static std::deque<Resp> qOut;
 
-static int acceptAnyCert(int, unsigned int, void* const[], int, void*) { return 1; }
+static int acceptAnyCert(int, unsigned int, void* const[], int, void*) { return 0; } // 0 = SCE_OK: accept and continue (non-zero aborts the connection)
 static bool netInit() {
   if (sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_NET) < 0) return false;
   if (sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_HTTP) < 0) return false;
