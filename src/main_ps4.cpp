@@ -108,10 +108,20 @@ static bool netInit() {
   int mem = sceNetPoolCreate("repoview", 64 * 1024, 0); if (mem < 0) { rlog("net pool 0x%x", mem); return false; }
   int ssl = sceSslInit(SSL_POOLSIZE * 4); if (ssl < 0) { rlog("ssl init 0x%x", ssl); return false; }
   httpCtx = sceHttpInit(mem, ssl, LIBHTTP_POOLSIZE * 4); if (httpCtx < 0) { rlog("http init 0x%x", httpCtx); return false; }
-  { // add the root CAs GitHub needs (the console's built-in list is old)
-    static RvHttpsData items[CA_COUNT]; static RvHttpsData* list[CA_COUNT];
+  { // add the root CAs GitHub needs (the console's built-in list is old). Try several formats, log each result.
+    static RvHttpsData items[CA_COUNT]; static RvHttpsData* list[CA_COUNT]; int lr = -1;
     for (int i = 0; i < CA_COUNT; i++) { items[i].ptr = (char*)CA_PTR[i]; items[i].size = CA_LEN[i]; list[i] = &items[i]; }
-    int lr = sceHttpsLoadCert(httpCtx, CA_COUNT, list, NULL, NULL); rlog("load CAs (%d) -> 0x%x", (int)CA_COUNT, (unsigned)lr);
+    lr = sceHttpsLoadCert(httpCtx, CA_COUNT, list, NULL, NULL); rlog("load CAs DER all (%d) -> 0x%x", (int)CA_COUNT, (unsigned)lr);
+    if (lr != 0) {
+      for (int i = 0; i < CA_COUNT; i++) { items[i].ptr = (char*)PEM_PTR[i]; items[i].size = PEM_LEN[i]; list[i] = &items[i]; }
+      lr = sceHttpsLoadCert(httpCtx, CA_COUNT, list, NULL, NULL); rlog("load CAs PEM all -> 0x%x", (unsigned)lr);
+    }
+    if (lr != 0) for (int i = 0; i < CA_COUNT; i++) { // one by one, DER then PEM
+      items[i].ptr = (char*)CA_PTR[i]; items[i].size = CA_LEN[i]; RvHttpsData* one[1] = {&items[i]};
+      int r1 = sceHttpsLoadCert(httpCtx, 1, one, NULL, NULL);
+      int r2 = 1; if (r1 != 0) { items[i].ptr = (char*)PEM_PTR[i]; items[i].size = PEM_LEN[i]; r2 = sceHttpsLoadCert(httpCtx, 1, one, NULL, NULL); }
+      rlog("load CA #%d der 0x%x pem 0x%x", i, (unsigned)r1, (unsigned)r2);
+    }
   }
   return true;
 }
@@ -135,7 +145,7 @@ static Resp doReq(const Req& r, bool loose) {
   if (!r.auth.empty() && !loose) sceHttpAddRequestHeader(req, "Authorization", r.auth.c_str(), 0);
   {
     int ret = sceHttpSendRequest(req, r.body.empty() ? NULL : r.body.data(), r.body.size());
-    if (ret < 0) { snprintf(eb, sizeof eb, "0x%08X", ret); out.err = eb; goto done; }
+    if (ret < 0) { snprintf(eb, sizeof eb, "0x%08X", ret); out.err = eb; int se = 0; unsigned sd = 0; int gr = ((int (*)(int, int*, unsigned int*))sceHttpsGetSslError)(req, &se, &sd); rlog("ssl error ret 0x%x err 0x%x detail 0x%x", (unsigned)gr, (unsigned)se, sd); goto done; }
     int32_t st = 0; sceHttpGetStatusCode(req, &st); out.status = st;
     static char buf[64 * 1024];
     for (;;) {
