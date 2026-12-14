@@ -99,7 +99,7 @@ enum KbTarget { K_QUERY, K_LINE, K_COMMIT, K_COMMENT, K_ISSUE_TITLE, K_ISSUE_BOD
 
 struct App {
   static const int W = 1920, H = 1080, MX = 110, TOP = 210, BOT = 965;
-  Canvas cv; bool dirty = true; float t = 0;
+  Canvas cv; bool dirty = true; float t = 0; bool insecure = false; // set by the platform layer when TLS verification had to be skipped
   std::vector<Screen> st; int uidSeq = 1, reqSeq = 1;
   std::deque<Req> out; struct Pend { int id, uid, purpose; }; std::vector<Pend> pend;
   std::string query = "torvalds", dataDir, token, login, clientId, toast; float toastT = 0;
@@ -810,6 +810,7 @@ struct App {
   }
   void drawLogin(Screen& s) {
     int cx = W / 2;
+    if (insecure) cv.textC(FONT_S, cx, H - 150, "تنبيه: اتصال بلايستيشن مع GitHub غير متحقَّق من شهادته. استعمل شبكة بيتك فقط.", RGB(240, 180, 60));
     if (s.userCode.empty()) return;
     cv.textC(FONT_M, cx, TOP + 30, "1. من جوالك أو الكمبيوتر افتح الرابط هذا:", Col::MUTED);
     cv.rrect(cx - 520, TOP + 90, 1040, 90, 16, Col::PANEL);

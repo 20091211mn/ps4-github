@@ -142,7 +142,7 @@ static Resp doReq(const Req& r, bool loose) {
     sceHttpAddRequestHeader(req, "Accept", "application/json", 0);
   }
   if (!r.body.empty()) sceHttpAddRequestHeader(req, "Content-Type", "application/json", 0);
-  if (!r.auth.empty() && !loose) sceHttpAddRequestHeader(req, "Authorization", r.auth.c_str(), 0);
+  if (!r.auth.empty()) sceHttpAddRequestHeader(req, "Authorization", r.auth.c_str(), 0);
   {
     int ret = sceHttpSendRequest(req, r.body.empty() ? NULL : r.body.data(), r.body.size());
     if (ret < 0) { snprintf(eb, sizeof eb, "0x%08X", ret); out.err = eb; int se = 0; unsigned sd = 0; int gr = ((int (*)(int, int*, unsigned int*))sceHttpsGetSslError)(req, &se, &sd); rlog("ssl error ret 0x%x err 0x%x detail 0x%x", (unsigned)gr, (unsigned)se, sd); goto done; }
@@ -171,11 +171,10 @@ static void* netThread(void*) {
     Resp p;
     if (!ok) { p.id = r.id; p.status = 0; p.err = "net init"; }
     else {
-      bool safe = r.auth.empty() && r.url.find("github.com/login") == std::string::npos && (r.method.empty() || r.method == "GET");
-      p = doReq(r, sslLoose && safe);
-      // Old PS4 firmware may not trust newer certificate chains: retry once without verification
-      // (the token is never sent on an unverified connection).
-      if (safe && !p.err.empty() && p.status == 0 && !sslLoose) { Resp q = doReq(r, true); if (q.err.empty()) { sslLoose = true; p = q; rlog("ssl verification disabled after failure"); } }
+      p = doReq(r, sslLoose);
+      // The console's TLS stack rejects GitHub's certificate chain (0x80431073). Retry once without verification,
+      // and remember it so the UI can warn the user (a notice is shown on the login screen).
+      if (!p.err.empty() && p.status == 0 && !sslLoose) { Resp q = doReq(r, true); if (q.err.empty()) { sslLoose = true; p = q; rlog("ssl verification disabled after failure"); } }
     }
     rlog("%s %s -> %d %s (%u bytes)", r.method.c_str(), r.url.c_str(), p.status, p.err.c_str(), (unsigned)p.body.size());
     pthread_mutex_lock(&qm); qOut.push_back(p); pthread_mutex_unlock(&qm);
@@ -230,7 +229,7 @@ int main(int, char**) {
     }
     if (h && !everInput) { everInput = true; rlog("first input 0x%x pad %d", (unsigned)b, padH); }
     uint64_t now = sceKernelGetProcessTime(); float dt = (now - last) / 1e6f; last = now; if (dt > 0.1f) dt = 0.1f;
-    app.update(h, dt); if (hb) rlog("frame %d updated", frame);
+    app.insecure = sslLoose; app.update(h, dt); if (hb) rlog("frame %d updated", frame);
     pthread_mutex_lock(&qm);
     while (!app.out.empty()) { qIn.push_back(app.out.front()); app.out.pop_front(); }
     std::deque<Resp> got; got.swap(qOut);
