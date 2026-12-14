@@ -19,6 +19,8 @@
 #include <orbis/Ssl.h>
 #include <orbis/Net.h>
 #include "app.h"
+#include "cacerts.h"
+struct RvHttpsData { char* ptr; size_t size; };
 
 #define OUT_W 1920
 #define OUT_H 1080
@@ -106,6 +108,11 @@ static bool netInit() {
   int mem = sceNetPoolCreate("repoview", 64 * 1024, 0); if (mem < 0) { rlog("net pool 0x%x", mem); return false; }
   int ssl = sceSslInit(SSL_POOLSIZE * 4); if (ssl < 0) { rlog("ssl init 0x%x", ssl); return false; }
   httpCtx = sceHttpInit(mem, ssl, LIBHTTP_POOLSIZE * 4); if (httpCtx < 0) { rlog("http init 0x%x", httpCtx); return false; }
+  { // add the root CAs GitHub needs (the console's built-in list is old)
+    static RvHttpsData items[CA_COUNT]; static RvHttpsData* list[CA_COUNT];
+    for (int i = 0; i < CA_COUNT; i++) { items[i].ptr = (char*)CA_PTR[i]; items[i].size = CA_LEN[i]; list[i] = &items[i]; }
+    int lr = sceHttpsLoadCert(httpCtx, CA_COUNT, list, NULL, NULL); rlog("load CAs (%d) -> 0x%x", (int)CA_COUNT, (unsigned)lr);
+  }
   return true;
 }
 static Resp doReq(const Req& r, bool loose) {
