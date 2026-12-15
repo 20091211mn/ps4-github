@@ -22,7 +22,7 @@ put('https://api.github.com/search/repositories?q=stars:%3E100000&sort=stars&ord
     repoObj('rust-lang/rust', 'Empowering everyone to build reliable and efficient software.', 'Rust', 100000),
     repoObj('golang/go', 'The Go programming language', 'Go', 125000),
     repoObj('someone/fork-of-x', None, None, 120000, True)]}))
-put('https://api.github.com/repos/' + repo, json.dumps({"description": "حرب فرق 3D (أحمر ضد أزرق) — Godot + PS4", "stargazers_count": 12, "forks_count": 2, "open_issues_count": 0, "language": "GDScript", "default_branch": "main", "license": None}))
+put('https://api.github.com/repos/' + repo, json.dumps({"description": "حرب فرق 3D (أحمر ضد أزرق) — Godot + PS4", "stargazers_count": 12, "forks_count": 2, "subscribers_count": 3, "open_issues_count": 0, "language": "GDScript", "default_branch": "main", "license": None}))
 def enc(p):
     from urllib.parse import quote
     return quote(p, safe='/-_.~')
@@ -69,11 +69,13 @@ put('POST https://api.github.com/repos/%s/issues' % repo, J({"number": 8}))
 put('https://api.github.com/repos/%s/issues/8' % repo, J({"number": 8, "title": "test from ps4", "state": "open", "user": u(me), "created_at": "2026-12-11T14:40:00Z", "body": ""}))
 put('https://api.github.com/repos/%s/issues/8/comments?per_page=100' % repo, J([]))
 def run(i, title, st, c, name="Build PS4 PKG", br="main", ev="push", n=40):
-    return {"id": i, "display_title": title, "name": name, "status": st, "conclusion": c, "head_branch": br, "event": ev, "created_at": "2026-12-11T12:0%d:00Z" % (i % 10), "run_number": n}
+    return {"actor": {"login": "20091211mn"}, "head_sha": "c6a0b74e9d1f2a3b4c5d6e7f8091a2b3c4d5e6f7", "run_started_at": "2026-12-11T12:00:00Z", "updated_at": "2026-12-11T12:05:05Z", "id": i, "display_title": title, "name": name, "status": st, "conclusion": c, "head_branch": br, "event": ev, "created_at": "2026-12-11T12:0%d:00Z" % (i % 10), "run_number": n}
 put('https://api.github.com/repos/%s/actions/runs?per_page=30' % repo, J({"workflow_runs": [run(103, "Fix plane on map 9", "in_progress", None, n=42), run(102, "CI: gnu++17", "completed", "success", n=41), run(101, "Add RepoView", "completed", "failure", n=40), run(100, "Docs", "completed", "cancelled", "Godot export", n=12)]}))
 put('https://api.github.com/repos/%s/actions/runs/101' % repo, J(run(101, "Add RepoView", "completed", "failure", n=40)))
 step=lambda n, c: {"name": n, "status": "completed", "conclusion": c}
-put('https://api.github.com/repos/%s/actions/runs/101/jobs?per_page=50' % repo, J({"jobs": [{"name": "pkg", "status": "completed", "conclusion": "failure", "steps": [step("Set up job", "success"), step("Install deps", "success"), step("Host test", "success"), step("Download OpenOrbis toolchain", "success"), step("Build PKG (Piglet GPU)", "failure"), step("Upload artifact", "skipped")]}]}))
+put('https://api.github.com/repos/%s/actions/runs/101/jobs?per_page=50' % repo, J({"jobs": [{"name": "pkg", "status": "completed", "conclusion": "failure", "started_at": "2026-12-11T12:00:10Z", "completed_at": "2026-12-11T12:03:31Z", "steps": [step("Set up job", "success"), step("Install deps", "success"), step("Host test", "success"), step("Download OpenOrbis toolchain", "success"), step("Build PKG (Piglet GPU)", "failure"), step("Upload artifact", "skipped")]}]}))
+put('https://api.github.com/repos/%s/actions/runs/101/artifacts?per_page=30' % repo, J({"total_count": 3, "artifacts": [{"name": "Chess-Android", "size_in_bytes": 30199808, "expired": False}, {"name": "Chess-Windows", "size_in_bytes": 38591488, "expired": False}, {"name": "RepoView-PKG", "size_in_bytes": 6619136, "expired": True}]}))
+put('https://api.github.com/repos/%s/commits?per_page=1' % repo, J([{"author": {"login": "20091211mn"}, "commit": {"message": "Android: declare Bluetooth permissions in the gradle manifest so the app\n\nlong body", "author": {"name": "x", "date": "2026-12-15T13:20:11Z"}}}]))
 put('POST https://api.github.com/repos/%s/actions/runs/101/rerun-failed-jobs' % repo, J({}))
 put('PUT https://api.github.com/repos/%s/contents/tools/make-lang.py' % repo, J({"content": {"sha": "newsha"}}))
 open(os.path.join(out, 'index.txt'), 'w').write('\n'.join(idx) + '\n')

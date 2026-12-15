@@ -54,6 +54,11 @@ static std::string kfmt(long long n) {
 static std::string sizefmt(long long n) { char b[32]; if (n >= 1 << 20) snprintf(b, sizeof b, "%.1f MB", n / 1048576.0); else if (n >= 1024) snprintf(b, sizeof b, "%.1f KB", n / 1024.0); else snprintf(b, sizeof b, "%lld B", n); return b; }
 static std::string trimS(const std::string& s) { size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n"); return a == std::string::npos ? "" : s.substr(a, b - a + 1); }
 static std::string datefmt(const std::string& iso) { return iso.size() >= 16 ? iso.substr(0, 10) + " " + iso.substr(11, 5) : iso; }
+static long long isoSecs(const std::string& t) { // "2026-12-11T12:03:09Z" -> seconds since epoch (UTC)
+  int Y, M, D, h, m, sec; if (t.size() < 19 || sscanf(t.c_str(), "%d-%d-%dT%d:%d:%d", &Y, &M, &D, &h, &m, &sec) != 6) return 0;
+  int y = Y - (M <= 2); long long era = (y >= 0 ? y : y - 399) / 400; long long yoe = y - era * 400, doy = (153 * (M + (M > 2 ? -3 : 9)) + 2) / 5 + D - 1, doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return (era * 146097 + doe - 719468) * 86400 + h * 3600 + m * 60 + sec; }
+static std::string durfmt(long long sec) { if (sec < 0) sec = 0; char b[32]; if (sec >= 3600) snprintf(b, sizeof b, "%lldh %lldm", sec / 3600, sec / 60 % 60); else if (sec >= 60) snprintf(b, sizeof b, "%lldm %llds", sec / 60, sec % 60); else snprintf(b, sizeof b, "%llds", sec); return b; }
 static std::string itos(long long v) { char b[32]; snprintf(b, sizeof b, "%lld", v); return b; }
 static uint32_t langColor(const std::string& l) {
   struct LC { const char* n; uint32_t c; };
@@ -75,7 +80,7 @@ enum Kind { S_HOME, S_LIST, S_DIR, S_FILE, S_ISSUES, S_RUNS, S_LOGIN };
 enum FMode { F_FILE, F_README, F_ISSUE, F_RUN };
 enum Icon { I_NONE, I_REPO, I_DIR, I_FILE, I_USER, I_SEARCH, I_STAR, I_EDIT, I_BOOK, I_CLOCK, I_LINK, I_ISSUE, I_PLAY, I_PLUS, I_KEY, I_EXIT };
 struct Item { std::string title, sub, right, key, lang, sha; int icon = I_NONE; long long size = -1, num = 0; uint32_t color = 0; };
-enum LStyle { L_TEXT, L_H1, L_H2, L_H3, L_CODE, L_BULLET, L_RULE, L_QUOTE };
+enum LStyle { L_TEXT, L_H1, L_H2, L_H3, L_CODE, L_BULLET, L_RULE, L_QUOTE, L_JOB, L_STAT, L_ART, L_TITLE };
 struct Line { int style; std::string s; int no; bool first; };
 
 struct Screen {
@@ -84,6 +89,7 @@ struct Screen {
   int pending = 0; std::string err;
   std::string repo, path, sha;     // S_DIR / S_FILE
   std::string info1, info2, info3; long long openIssues = -1;
+  long long nStar = 0, nFork = 0, nWatch = 0; bool priv = false; std::string lc1, lc2, raw3;  // GitHub-style repo header + latest commit + run artifacts
   std::vector<Line> lines; int scroll = 0; bool md = false; int mode = F_FILE; std::string fileMeta;
   // editing (F_FILE)
   bool editing = false, modified = false, trailingNl = true; std::vector<std::string> src; int cur = 0, escroll = 0; float quitArm = 0;
@@ -138,7 +144,7 @@ struct App {
 
   // ---------- networking ----------
   enum Purpose { P_USER, P_SEARCH, P_REPO, P_CONTENTS, P_README, P_FILE, P_ME, P_MYREPOS, P_DEVCODE, P_POLL, P_ISSUES, P_ISSUE, P_COMMENTS,
-                 P_NEWISSUE, P_COMMENT, P_ISSUESTATE, P_RUNS, P_JOBS, P_RUN, P_RERUN, P_SAVE };
+                 P_NEWISSUE, P_COMMENT, P_ISSUESTATE, P_RUNS, P_JOBS, P_RUN, P_RERUN, P_SAVE, P_LASTC, P_ARTS };
   static bool isWrite(int p) { return p == P_NEWISSUE || p == P_COMMENT || p == P_ISSUESTATE || p == P_RERUN || p == P_SAVE; }
   void request(Screen& s, const std::string& method, const std::string& url, const std::string& body, int purpose, bool raw = false) {
     int id = reqSeq++;
@@ -185,6 +191,7 @@ struct App {
       case P_SEARCH: fillRepos(*s, j["items"]); break;
       case P_REPO: {
         std::string d = j["description"].str(); s->info1 = d.empty() ? "بدون وصف" : d;
+        s->nStar = j["stargazers_count"].num(); s->nFork = j["forks_count"].num(); s->nWatch = j["subscribers_count"].num(j["watchers_count"].num()); s->priv = j["private"].b;
         s->openIssues = j["open_issues_count"].num();
         s->info2 = "\xE2\x98\x85 " + kfmt(j["stargazers_count"].num()) + "    forks " + kfmt(j["forks_count"].num()) + "    issues " + kfmt(s->openIssues);
         std::string lang = j["language"].str(); s->info3 = (lang.empty() ? std::string("") : lang + "    ") + "branch: " + j["default_branch"].str("main");
@@ -193,6 +200,8 @@ struct App {
         break;
       }
       case P_CONTENTS: fillDir(*s, j); break;
+      case P_LASTC: if (j.size()) { std::string a = j[(size_t)0]["author"]["login"].str(); if (a.empty()) a = j[(size_t)0]["commit"]["author"]["name"].str(); std::string m = j[(size_t)0]["commit"]["message"].str(); size_t nl = m.find('\n'); if (nl != std::string::npos) m.resize(nl); s->lc1 = a; s->lc2 = m + "\x01" + datefmt(j[(size_t)0]["commit"]["author"]["date"].str()); } break;
+      case P_ARTS: s->raw3 = r.body; buildRun(*s); break;
       case P_ME: login = j["login"].str(); writeFile(dataDir + "/login.txt", login); buildHome(); break;
       case P_DEVCODE:
         s->deviceCode = j["device_code"].str(); s->userCode = j["user_code"].str(); s->verifyUri = j["verification_uri"].str("https://github.com/login/device");
@@ -247,9 +256,7 @@ struct App {
   void fillDir(Screen& s, const JVal& arr) {
     s.items.clear();
     if (s.path.empty()) {
-      Item rd; rd.icon = I_BOOK; rd.title = "README"; rd.key = "#readme"; rd.sub = "اقرأ وصف المشروع"; s.items.push_back(rd);
-      Item is; is.icon = I_ISSUE; is.title = "Issues"; is.key = "#issues"; is.sub = "المشاكل والاقتراحات"; s.items.push_back(is);
-      Item ac; ac.icon = I_PLAY; ac.title = "Actions"; ac.key = "#actions"; ac.sub = "حالة البناء"; s.items.push_back(ac);
+      Item rd; rd.icon = I_BOOK; rd.title = "README"; rd.key = "#readme"; rd.sub = "اقرأ وصف المشروع (مثل README في GitHub)"; s.items.push_back(rd);
     } else { Item up; up.icon = I_DIR; up.title = ".."; up.key = "#up"; s.items.push_back(up); }
     std::vector<Item> dirs, files;
     for (size_t i = 0; i < arr.size(); i++) {
@@ -312,20 +319,37 @@ struct App {
     int keep = s.scroll; setFile(s, md); s.scroll = std::min(keep, std::max(0, (int)s.lines.size() - fileRows()));
     s.title = "Issue #" + itos(s.num);
   }
+  static int stateOf(const JVal& e) { // 0 ok, 1 fail, 2 running, 3 skipped/cancelled/unknown
+    std::string stt = e["status"].str(), c = e["conclusion"].str();
+    if (stt != "completed") return 2; if (c == "success") return 0; if (c == "failure" || c == "timed_out" || c == "startup_failure") return 1; return 3;
+  }
   void buildRun(Screen& s) {
     if (s.raw1.empty() || s.raw2.empty()) return;
-    JVal r, jj; parseJson(s.raw1, r); parseJson(s.raw2, jj);
+    JVal r, jj, ar; parseJson(s.raw1, r); parseJson(s.raw2, jj); bool haveArt = !s.raw3.empty() && parseJson(s.raw3, ar);
     std::string t0; uint32_t c0; bool lv; runStatus(r, t0, c0, lv); s.live = lv; s.state = r["conclusion"].str();
-    std::string md = "# " + r["display_title"].str(r["name"].str().c_str()) + "\n> " + t0 + "  \xC2\xB7  " + r["name"].str() + "  \xC2\xB7  " + r["head_branch"].str() + "  \xC2\xB7  " + datefmt(r["created_at"].str()) + "\n";
-    const JVal& jobs = jj["jobs"];
+    int rs = stateOf(r); std::vector<Line>& L = s.lines; L.clear();
+    auto add = [&](int style, const std::string& txt, int no) { L.push_back({style, txt, no, true}); };
+    add(L_TITLE, r["display_title"].str(r["name"].str().c_str()) + "\x01#" + itos(r["run_number"].num()), rs);
+    add(L_TEXT, "", 0);
+    std::string who = r["actor"]["login"].str(r["triggering_actor"]["login"].str().c_str()), sha = r["head_sha"].str(); if (sha.size() > 7) sha.resize(7);
+    add(L_STAT, "Triggered\x01" + (who.empty() ? "" : "@" + who + "  ") + r["event"].str() + "  \xC2\xB7  " + sha + "  \xC2\xB7  " + r["head_branch"].str() + "  \xC2\xB7  " + datefmt(r["created_at"].str()), 0);
+    static const char* NAMES[] = {"Success", "Failure", "In progress", ""}; std::string stName = rs == 3 ? (s.state.empty() ? "-" : s.state) : NAMES[rs]; if (rs == 3) { if (!stName.empty()) stName[0] = toupper(stName[0]); }
+    add(L_STAT, "Status\x01" + stName, rs == 0 ? 1 : rs == 1 ? 2 : rs == 2 ? 3 : 4);
+    long long d0 = isoSecs(r["run_started_at"].str(r["created_at"].str().c_str())), d1 = isoSecs(r["updated_at"].str()); if (d0 && d1) add(L_STAT, "Total duration\x01" + durfmt(d1 - d0), 0);
+    if (haveArt) add(L_STAT, "Artifacts\x01" + itos(ar["total_count"].num((long long)ar["artifacts"].size())), 0);
+    add(L_RULE, "", 0);
+    const JVal& jobs = jj["jobs"]; add(L_H2, "Jobs", 0);
     for (size_t i = 0; i < jobs.size(); i++) {
-      std::string jt; uint32_t jc; bool jl; runStatus(jobs[i], jt, jc, jl);
-      md += "\n## " + jobs[i]["name"].str() + "  \xE2\x80\x94  " + jt + "\n";
-      const JVal& steps = jobs[i]["steps"];
-      for (size_t k = 0; k < steps.size(); k++) { std::string stt; uint32_t sc; bool sl; runStatus(steps[k], stt, sc, sl); md += "- " + steps[k]["name"].str() + "    [" + stt + "]\n"; }
+      int js = stateOf(jobs[i]); long long a0 = isoSecs(jobs[i]["started_at"].str()), a1 = isoSecs(jobs[i]["completed_at"].str());
+      add(L_JOB, jobs[i]["name"].str() + "\x01" + (a0 && a1 ? durfmt(a1 - a0) : js == 2 ? "..." : ""), js);
+      if (js != 0) { const JVal& steps = jobs[i]["steps"]; for (size_t k = 0; k < steps.size(); k++) { int ss = stateOf(steps[k]); if (ss == 0) continue; add(L_BULLET, steps[k]["name"].str() + (ss == 1 ? "   \xE2\x9C\x97" : ss == 2 ? "   ..." : "   (skipped)"), ss); } }
     }
-    if (!jobs.size()) md += "\n> ما فيش jobs.\n";
-    int keep = s.scroll; setFile(s, md); s.scroll = std::min(keep, std::max(0, (int)s.lines.size() - fileRows()));
+    if (!jobs.size()) add(L_QUOTE, "No jobs.", 0);
+    if (haveArt && ar["artifacts"].size()) {
+      add(L_TEXT, "", 0); add(L_H2, "Artifacts", 0);
+      for (size_t i = 0; i < ar["artifacts"].size(); i++) { const JVal& a = ar["artifacts"][i]; add(L_ART, a["name"].str() + "\x01" + sizefmt(a["size_in_bytes"].num()) + (a["expired"].b ? "  (expired)" : ""), 0); }
+    }
+    int keep = s.scroll; s.scroll = std::min(keep, std::max(0, (int)s.lines.size() - fileRows()));
     s.autoT = 10;
   }
   // text -> display lines (markdown-lite for .md, numbered code otherwise)
@@ -404,7 +428,7 @@ struct App {
   void openRepo(std::string full, const std::string& path = "") {
     if (path.empty()) remember("r:" + full);
     Screen& s = push(S_DIR, full, path.empty() ? full : full + "/" + path); s.repo = full; s.path = path;
-    if (path.empty()) get(s, "https://api.github.com/repos/" + full, P_REPO);
+    if (path.empty()) { get(s, "https://api.github.com/repos/" + full, P_REPO); get(s, "https://api.github.com/repos/" + full + "/commits?per_page=1", P_LASTC); }
     else { Screen* root = nullptr; for (auto& x : st) if (x.k == S_DIR && x.repo == full && x.path.empty()) root = &x; if (root) { s.info1 = root->info1; s.info2 = root->info2; s.info3 = root->info3; } }
     get(s, "https://api.github.com/repos/" + full + "/contents/" + urlEnc(path, true), P_CONTENTS);
   }
@@ -429,7 +453,7 @@ struct App {
   void openRun(std::string repo, long long id) {
     Screen& s = push(S_FILE, "Actions", repo); s.repo = repo; s.num = id; s.md = true; s.mode = F_RUN;
     std::string base = "https://api.github.com/repos/" + repo + "/actions/runs/" + itos(id);
-    get(s, base, P_RUN); get(s, base + "/jobs?per_page=50", P_JOBS);
+    get(s, base, P_RUN); get(s, base + "/jobs?per_page=50", P_JOBS); get(s, base + "/artifacts?per_page=30", P_ARTS);
   }
   void startLogin() {
     if (clientId.empty()) { showToast("ما فيش Client ID. شوف README (خطوة تسجيل الدخول)."); return; }
@@ -592,7 +616,8 @@ struct App {
   }
   int visibleRows() { Screen& s = st.back(); return (BOT - listTop(s)) / rowH(s); }
   int rowH(const Screen& s) { return s.k == S_DIR ? 66 : (s.k == S_HOME ? 104 : 100); }
-  int listTop(const Screen& s) { return s.k == S_DIR ? TOP + 150 : TOP + 10; }
+  int dirHead(const Screen& s) { return s.path.empty() ? 322 : 84; }
+  int listTop(const Screen& s) { return s.k == S_DIR ? TOP + dirHead(s) : TOP + 10; }
   int fileRows() { return (BOT - TOP - 70) / 34; }
   void handle(uint32_t p) {
     Screen& s = st.back();
@@ -656,6 +681,7 @@ struct App {
     }
     if (p & B_SQUARE) { if (s.k == S_HOME) openKb(K_QUERY, "اكتب الاسم", query, false); else retry(s); return; }
     if (p & B_OPTIONS) { while (st.size() > 1) st.pop_back(); buildHome(); return; }
+    if (s.k == S_DIR) { std::string rp = s.repo; if (p & B_L2) { openIssues(rp); return; } if (p & B_R2) { openRuns(rp); return; } }
     int n = (int)s.items.size(); if (!n) return;
     int vr = std::max(1, visibleRows());
     if (p & B_DOWN) s.sel = (s.sel + 1) % n;
@@ -758,12 +784,41 @@ struct App {
     if (n > vr) { int bh = BOT - y0, th = std::max(40, bh * vr / n), ty = y0 + (bh - th) * s.top / std::max(1, n - vr); cv.rrect(W - MX + 30, y0, 8, bh, 4, Col::PANEL2); cv.rrect(W - MX + 30, ty, 8, th, 4, Col::MUTED); }
     if (n) { char b[48]; snprintf(b, sizeof b, "%d / %d", s.sel + 1, n); cv.text(FONT_S, MX, H - 85, b, Col::MUTED); }
   }
+  void pill(int x, int y, const std::string& label, const std::string& val, uint32_t vc = Col::TEXT) {
+    int w = Canvas::width(FONT_S, label) + Canvas::width(FONT_S, val) + 70;
+    cv.frame(x, y, w, 46, 10, 2, Col::BORDER, Col::PANEL);
+    int nx = cv.text(FONT_S, x + 18, y + 9, label, Col::TEXT); cv.rrect(nx + 12, y + 8, 30, 30, 15, Col::PANEL2); cv.textC(FONT_S, nx + 27, y + 9, val, vc);
+  }
   void drawRepoHeader(Screen& s) {
-    int y = TOP; cv.rrect(MX, y, W - 2 * MX, 130, 14, Col::PANEL);
-    if (s.info1.empty()) { cv.text(FONT_S, MX + 30, y + 50, "...", Col::MUTED); return; }
-    if (hasRtl(s.info1)) cv.textR(FONT_M, W - MX - 30, y + 14, s.info1, Col::TEXT, W - 2 * MX - 60); else cv.text(FONT_M, MX + 30, y + 14, s.info1, Col::TEXT, W - 2 * MX - 60);
-    cv.text(FONT_S, MX + 30, y + 58, s.info2, Col::YELLOW);
-    cv.text(FONT_S, MX + 30, y + 92, s.info3, Col::MUTED);
+    int y = TOP, L0 = MX + 10, R0 = W - MX - 10;
+    std::string owner = s.repo.substr(0, s.repo.find('/')), rname = s.repo.find('/') == std::string::npos ? s.repo : s.repo.substr(s.repo.find('/') + 1);
+    if (!s.path.empty()) { // inside a folder: breadcrumb only
+      cv.rrect(MX, y, W - 2 * MX, 64, 12, Col::PANEL); icon(I_DIR, L0 + 10, y + 12, 40, RGB(84, 174, 255));
+      cv.text(FONT_M, L0 + 66, y + 14, rname + " / " + s.path, Col::TEXT, W - 2 * MX - 140); return;
+    }
+    int x = cv.text(FONT_M, L0, y, owner + " /", Col::MUTED); x = cv.text(FONT_L, x + 12, y - 8, rname, Col::TEXT, 900);
+    if (!s.info1.empty()) { std::string badge = s.priv ? "Private" : "Public"; int bw = Canvas::width(FONT_S, badge) + 36; cv.frame(x + 22, y + 2, bw, 40, 20, 2, Col::BORDER, Col::BG); cv.text(FONT_S, x + 40, y + 7, badge, Col::MUTED); }
+    if (s.info1.empty()) { cv.text(FONT_S, L0, y + 70, "...", Col::MUTED); return; }
+    if (hasRtl(s.info1)) cv.textR(FONT_S, R0, y + 66, s.info1, Col::TEXT, W - 2 * MX - 20); else cv.text(FONT_S, L0, y + 66, s.info1, Col::TEXT, W - 2 * MX - 20);
+    int cx = L0, cy = y + 116;
+    pill(cx, cy, "Watch", kfmt(s.nWatch)); cx += Canvas::width(FONT_S, "Watch") + Canvas::width(FONT_S, kfmt(s.nWatch)) + 70 + 16;
+    pill(cx, cy, "Fork", kfmt(s.nFork)); cx += Canvas::width(FONT_S, "Fork") + Canvas::width(FONT_S, kfmt(s.nFork)) + 70 + 16;
+    pill(cx, cy, "\xE2\x98\x85 Star", kfmt(s.nStar), Col::YELLOW); cx += Canvas::width(FONT_S, "\xE2\x98\x85 Star") + Canvas::width(FONT_S, kfmt(s.nStar)) + 70 + 16;
+    if (!s.info3.empty()) cv.textR(FONT_S, R0, cy + 9, s.info3, Col::MUTED, 700);
+    // tab bar (Code / Issues / Actions), Code active like GitHub
+    int ty = y + 182; cv.fill(MX, ty + 52, W - 2 * MX, 2, Col::BORDER);
+    struct Tab { const char* n; std::string badge; const char* key; bool act; }; Tab tabs[] = { {"Code", "", "", true}, {"Issues", s.openIssues >= 0 ? kfmt(s.openIssues) : "", "L2", false}, {"Actions", "", "R2", false} };
+    int tx = L0; for (auto& t : tabs) {
+      int tw = Canvas::width(FONT_S, t.n); cv.text(FONT_S, tx, ty + 8, t.n, t.act ? Col::TEXT : Col::MUTED); int ex = tx + tw;
+      if (!t.badge.empty()) { int bw = Canvas::width(FONT_S, t.badge) + 22; cv.rrect(ex + 12, ty + 6, bw, 34, 17, Col::PANEL2); cv.textC(FONT_S, ex + 12 + bw / 2, ty + 7, t.badge, Col::TEXT); ex += 12 + bw; }
+      if (t.key[0]) { cv.text(FONT_S, ex + 14, ty + 8, std::string("(") + t.key + ")", RGB(110, 118, 129)); ex += 14 + Canvas::width(FONT_S, std::string("(") + t.key + ")"); }
+      if (t.act) cv.fill(tx - 6, ty + 50, ex - tx + 12, 4, RGB(247, 129, 102));
+      tx = ex + 50;
+    }
+    // latest commit strip
+    int sy = y + 244; cv.rrect(MX, sy, W - 2 * MX, 56, 12, Col::PANEL2); cv.circle(L0 + 20, sy + 28, 16, Col::BORDER);
+    if (!s.lc1.empty()) { std::string msg = s.lc2.substr(0, s.lc2.find('\x01')), dt = s.lc2.find('\x01') == std::string::npos ? "" : s.lc2.substr(s.lc2.find('\x01') + 1);
+      int ax = cv.text(FONT_S, L0 + 52, sy + 12, s.lc1, Col::TEXT); cv.text(FONT_S, ax + 20, sy + 12, msg, Col::MUTED, W - 2 * MX - 520 - (ax - L0)); cv.textR(FONT_S, R0, sy + 12, dt, Col::MUTED); }
   }
   void drawEditor(Screen& s) {
     int y0 = TOP, rows = fileRows(), lh = 34;
@@ -780,6 +835,27 @@ struct App {
     int n = (int)s.src.size();
     cv.text(FONT_S, MX, H - 85, "سطر " + itos(s.cur + 1) + " / " + itos(n), Col::MUTED);
   }
+  void statusDot(int cx, int cy, int state, int r = 15) {
+    uint32_t c = state == 0 ? Col::GREEN : state == 1 ? Col::RED : state == 2 ? Col::YELLOW : Col::MUTED;
+    if (state == 0) { cv.circle(cx, cy, r, c); cv.line(cx - 7, cy, cx - 2, cy + 6, 3.5f, Col::BG); cv.line(cx - 2, cy + 6, cx + 8, cy - 6, 3.5f, Col::BG); }
+    else if (state == 1) { cv.circle(cx, cy, r, c); cv.line(cx - 6, cy - 6, cx + 6, cy + 6, 3.5f, Col::BG); cv.line(cx - 6, cy + 6, cx + 6, cy - 6, 3.5f, Col::BG); }
+    else if (state == 2) { cv.circle(cx, cy, r, c, 4); cv.circle(cx, cy, 5, c); }
+    else { cv.circle(cx, cy, r, c, 3.5f); cv.line(cx - 7, cy, cx + 7, cy, 3.5f, c); }
+  }
+  void drawRunLine(const Line& l, int y, int lh) {
+    int L0 = MX + 30, R0 = W - MX - 30; size_t sp = l.s.find('\x01'); std::string a = l.s.substr(0, sp), b = sp == std::string::npos ? "" : l.s.substr(sp + 1);
+    int ty = y + (lh - FONT_S.size) / 2 - 4;
+    switch (l.style) {
+      case L_TITLE: statusDot(L0 + 20, y + lh / 2 + 4, l.no, 20); { int x = cv.text(FONT_M, L0 + 56, y + (lh - FONT_M.size) / 2 - 2, a, Col::TEXT, W - 2 * MX - 330); cv.text(FONT_M, x + 16, y + (lh - FONT_M.size) / 2 - 2, b, Col::MUTED); } break;
+      case L_STAT: { uint32_t c = l.no == 1 ? Col::GREEN : l.no == 2 ? Col::RED : l.no == 3 ? Col::YELLOW : l.no == 4 ? Col::MUTED : Col::TEXT; cv.text(FONT_S, L0 + 56, ty, a, Col::MUTED); cv.text(FONT_S, L0 + 340, ty, b, c, W - 2 * MX - 440); } break;
+      case L_JOB: statusDot(L0 + 20, y + lh / 2, l.no, 13); cv.text(FONT_S, L0 + 56, ty, a, l.no == 1 ? Col::RED : Col::TEXT, W - 2 * MX - 360); cv.textR(FONT_S, R0, ty, b, Col::MUTED); break;
+      case L_ART: cv.frame(L0 + 8, y + lh / 2 - 12, 24, 24, 5, 3, Col::MUTED, Col::PANEL); cv.text(FONT_S, L0 + 56, ty, a, Col::TEXT, W - 2 * MX - 400); cv.textR(FONT_S, R0, ty, b, Col::MUTED); break;
+      case L_BULLET: cv.text(FONT_S, L0 + 90, ty, l.s, l.no == 1 ? Col::RED : Col::MUTED, W - 2 * MX - 200); break;
+      case L_H2: cv.text(FONT_M, L0, y + (lh - FONT_M.size) / 2 - 4, l.s, Col::TEXT); break;
+      case L_RULE: cv.fill(MX + 30, y + lh / 2, W - 2 * MX - 60, 2, Col::BORDER); break;
+      default: if (!l.s.empty()) cv.text(FONT_S, L0, ty, l.s, Col::MUTED, W - 2 * MX - 60); break;
+    }
+  }
   void drawFile(Screen& s) {
     if (s.editing) { drawEditor(s); return; }
     int y0 = TOP, rows = fileRows(), lh = 34;
@@ -794,6 +870,7 @@ struct App {
         else { cv.fill(MX + 30, y - 2, W - 2 * MX - 60, lh, Col::BG); cv.text(FONT_C, MX + 50, y + 2, l.s, RGB(201, 209, 217)); }
         continue;
       }
+      if (s.mode == F_RUN && (l.style == L_TITLE || l.style == L_STAT || l.style == L_JOB || l.style == L_ART || l.style == L_BULLET || l.style == L_H2 || l.style == L_RULE || l.style == L_QUOTE || l.style == L_TEXT)) { drawRunLine(l, y, lh); continue; }
       const FFont& f = l.style == L_H1 ? FONT_L : (l.style == L_H2 || l.style == L_H3) ? FONT_M : FONT_S;
       uint32_t c = l.style == L_H1 ? Col::TEXT : l.style == L_H2 ? RGB(121, 192, 255) : l.style == L_H3 ? Col::TEXT : l.style == L_QUOTE ? Col::MUTED : Col::TEXT;
       if (s.mode == F_RUN && l.style == L_BULLET) c = l.s.find("\xE2\x9C\x97") != std::string::npos ? Col::RED : l.s.find("\xE2\x9C\x93") != std::string::npos ? Col::TEXT : Col::MUTED;
@@ -881,7 +958,7 @@ struct App {
     switch (s.k) {
       case S_HOME: hints({{B_CROSS, "فتح"}, {B_SQUARE, "كتابة"}, {B_CIRCLE, "رجوع"}}); break;
       case S_LIST: hints({{B_CROSS, "فتح المستودع"}, {B_L1, "صفحة"}, {B_SQUARE, "تحديث"}, {B_TRI, "الرئيسية"}, {B_CIRCLE, "رجوع"}}); break;
-      case S_DIR: hints({{B_CROSS, "فتح"}, {B_TRI, "README"}, {B_SQUARE, "تحديث"}, {B_CIRCLE, "رجوع"}}); break;
+      case S_DIR: hints({{B_CROSS, "فتح"}, {B_L2, "Issues"}, {B_R2, "Actions"}, {B_TRI, "README"}, {B_SQUARE, "تحديث"}, {B_CIRCLE, "رجوع"}}); break;
       case S_ISSUES: hints({{B_CROSS, "فتح"}, {B_TRI, s.closedFilter ? "المفتوحة" : "المقفولة"}, {B_SQUARE, "تحديث"}, {B_CIRCLE, "رجوع"}}); break;
       case S_RUNS: hints({{B_CROSS, "التفاصيل"}, {B_TRI, "إعادة التشغيل"}, {B_SQUARE, "تحديث"}, {B_CIRCLE, "رجوع"}}); break;
       case S_LOGIN: hints({{B_CIRCLE, "إلغاء"}}); break;
