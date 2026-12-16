@@ -71,3 +71,6 @@ GitHub يسمح بـ 60 طلب في الساعة بدون حساب. باش تو�
 - Branches: صف Branch تحت README يبدّل الفرع (التصفح والتعديل على الفرع المختار).
 - Commits: قائمة + تفاصيل الـ commit مع الـ diff.
 - Search code (يحتاج تسجيل دخول) و Download ZIP (يحفظ في /data/repoview/، الحد 40 ميغا) في آخر قائمة الملفات.
+
+## Settings
+من الرئيسية (ACCOUNT > Settings) بنفس ترتيب إعدادات GitHub: Public profile (تعديل الاسم والنبذة والشركة والموقع والرابط)، Account، Appearance، Notifications (Inbox + Mark all as read)، Billing and plans، Emails، Password and authentication، SSH and GPG keys، Organizations، Repositories، Developer settings (تغيير/حذف التوكن)، About، Sign out. أشياء مثل تغيير كلمة السر والدفع وإضافة المفاتيح تتم من github.com.

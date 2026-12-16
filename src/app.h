@@ -54,7 +54,7 @@ static std::string kfmt(long long n) {
   else snprintf(b, sizeof b, "%lld", n);
   return b;
 }
-static std::string sizefmt(long long n) { char b[32]; if (n >= 1 << 20) snprintf(b, sizeof b, "%.1f MB", n / 1048576.0); else if (n >= 1024) snprintf(b, sizeof b, "%.1f KB", n / 1024.0); else snprintf(b, sizeof b, "%lld B", n); return b; }
+static std::string sizefmt(long long n) { char b[32]; if (n >= (1LL << 30)) snprintf(b, sizeof b, "%.0f GB", n / 1073741824.0); else if (n >= 1 << 20) snprintf(b, sizeof b, "%.1f MB", n / 1048576.0); else if (n >= 1024) snprintf(b, sizeof b, "%.1f KB", n / 1024.0); else snprintf(b, sizeof b, "%lld B", n); return b; }
 static std::string trimS(const std::string& s) { size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n"); return a == std::string::npos ? "" : s.substr(a, b - a + 1); }
 static std::string datefmt(const std::string& iso) { return iso.size() >= 16 ? iso.substr(0, 10) + " " + iso.substr(11, 5) : iso; }
 static long long isoSecs(const std::string& t) { // "2026-12-11T12:03:09Z" -> seconds since epoch (UTC)
@@ -79,7 +79,7 @@ static std::vector<std::string> splitLines(const std::string& body) {
 }
 
 // ---------- screens ----------
-enum Kind { S_HOME, S_LIST, S_DIR, S_FILE, S_ISSUES, S_RUNS, S_LOGIN, S_BR, S_CM, S_SC };
+enum Kind { S_HOME, S_LIST, S_DIR, S_FILE, S_ISSUES, S_RUNS, S_LOGIN, S_BR, S_CM, S_SC, S_SET };
 enum FMode { F_FILE, F_README, F_ISSUE, F_RUN };
 enum Icon { I_NONE, I_REPO, I_DIR, I_FILE, I_USER, I_SEARCH, I_STAR, I_EDIT, I_BOOK, I_CLOCK, I_LINK, I_ISSUE, I_PLAY, I_PLUS, I_KEY, I_EXIT };
 struct Item { std::string title, sub, right, key, lang, sha, repo; int icon = I_NONE; long long size = -1, num = 0; uint32_t color = 0; };
@@ -104,7 +104,7 @@ struct Screen {
   struct Again { std::string method, url, body; int purpose; bool raw; }; std::vector<Again> reqs; // for retry
 };
 
-enum KbTarget { K_QUERY, K_LINE, K_COMMIT, K_COMMENT, K_ISSUE_TITLE, K_ISSUE_BODY, K_TOKEN, K_NEWREPO, K_CSEARCH };
+enum KbTarget { K_QUERY, K_LINE, K_COMMIT, K_COMMENT, K_ISSUE_TITLE, K_ISSUE_BODY, K_TOKEN, K_NEWREPO, K_CSEARCH, K_PROFILE };
 
 struct App {
   static const int W = 1920, H = 1080, MX = 110, TOP = 210, BOT = 965;
@@ -148,8 +148,8 @@ struct App {
 
   // ---------- networking ----------
   enum Purpose { P_USER, P_SEARCH, P_REPO, P_CONTENTS, P_README, P_FILE, P_ME, P_MYREPOS, P_DEVCODE, P_POLL, P_ISSUES, P_ISSUE, P_COMMENTS,
-                 P_NEWISSUE, P_COMMENT, P_ISSUESTATE, P_RUNS, P_JOBS, P_RUN, P_RERUN, P_SAVE, P_LASTC, P_ARTS, P_BRANCHES, P_COMMITS, P_COMMIT, P_CSEARCH, P_ZIP, P_ISSTAR, P_ISWATCH, P_STARSET, P_WATCHSET, P_FORK, P_NEWREPO, P_PULLS, P_STARRED, P_ASSIGNED, P_NOTIFS, P_UPDATE };
-  static bool isWrite(int p) { return p == P_NEWISSUE || p == P_COMMENT || p == P_ISSUESTATE || p == P_RERUN || p == P_SAVE || p == P_ZIP || p == P_STARSET || p == P_WATCHSET || p == P_FORK || p == P_NEWREPO; }
+                 P_NEWISSUE, P_COMMENT, P_ISSUESTATE, P_RUNS, P_JOBS, P_RUN, P_RERUN, P_SAVE, P_LASTC, P_ARTS, P_SETLIST, P_INFO1, P_INFO2, P_PROFSAVE, P_MARKREAD, P_BRANCHES, P_COMMITS, P_COMMIT, P_CSEARCH, P_ZIP, P_ISSTAR, P_ISWATCH, P_STARSET, P_WATCHSET, P_FORK, P_NEWREPO, P_PULLS, P_STARRED, P_ASSIGNED, P_NOTIFS, P_UPDATE };
+  static bool isWrite(int p) { return p == P_NEWISSUE || p == P_COMMENT || p == P_ISSUESTATE || p == P_RERUN || p == P_SAVE || p == P_ZIP || p == P_PROFSAVE || p == P_MARKREAD || p == P_STARSET || p == P_WATCHSET || p == P_FORK || p == P_NEWREPO; }
   void request(Screen& s, const std::string& method, const std::string& url, const std::string& body, int purpose, bool raw = false) {
     int id = reqSeq++;
     bool api = url.rfind("https://api.github.com/", 0) == 0;
@@ -195,6 +195,7 @@ struct App {
     }
     if (purpose == P_FILE || purpose == P_README) { if (s->k == S_FILE) { s->src = splitLines(r.body); s->trailingNl = !r.body.empty() && r.body.back() == '\n'; if (s->trailingNl) s->src.pop_back(); setFile(*s, r.body); } return; }
     if (purpose == P_ZIP) { if (r.body.size() >= 39u * 1024 * 1024) { showToast("الـ ZIP أكبر من 40 ميغا، ما نقدرش نحمله."); return; } std::string fn = dataDir + "/" + s->zipName; writeFile(fn, r.body); showToast("تم الحفظ: " + fn + " (" + sizefmt((long long)r.body.size()) + ")"); return; }
+    if (purpose == P_MARKREAD) { showToast("تم تعليم كل الإشعارات كمقروءة."); return; }
     if (purpose == P_ISSTAR) { s->starred = true; refreshActions(*s); return; }
     if (purpose == P_ISWATCH) { JVal w; s->watching = parseJson(r.body, w) ? w["subscribed"].b : true; refreshActions(*s); return; }
     if (purpose == P_STARSET) { showToast(s->starred ? "تم عمل Star." : "تم إلغاء الـ Star."); return; }
@@ -219,6 +220,13 @@ struct App {
         s->items.clear(); const JVal& a = j["items"];
         for (size_t i = 0; i < a.size(); i++) { Item it; it.icon = I_FILE; it.title = a[i]["name"].str(); it.key = a[i]["path"].str(); it.sha = a[i]["sha"].str(); it.sub = a[i]["path"].str(); it.size = 0; it.right = ""; s->items.push_back(it); }
         if (s->items.empty()) s->err = "ما لقينا نتائج."; break; }
+      case P_PROFSAVE: { meRaw = r.body; meName = j["name"].str(); showToast("تم حفظ البروفايل."); for (auto& x : st) if (x.k == S_SET && x.state == "profile") buildProfile(x); buildHome(); break; }
+      case P_SETLIST: {
+        s->items.clear();
+        for (size_t i = 0; i < j.size(); i++) { const JVal& e = j[i]; Item it; it.icon = I_USER; it.title = e["login"].str(); it.key = "u:" + it.title; it.sub = e["description"].str(); if (it.sub.empty()) it.sub = e["type"].str(); s->items.push_back(it); }
+        if (s->items.empty()) s->err = "ما فيش شيء هنا."; break; }
+      case P_INFO1: s->raw1 = r.body; buildInfo(*s); break;
+      case P_INFO2: s->raw2 = r.body; buildInfo(*s); break;
       case P_FORK: showToast("تم عمل Fork: " + j["full_name"].str() + " (يجهز خلال ثواني)"); remember("r:" + j["full_name"].str()); break;
       case P_NEWREPO: { std::string fn = j["full_name"].str(); showToast("تم إنشاء " + fn); if (!fn.empty()) openRepo(fn); break; }
       case P_USER: case P_MYREPOS: fillRepos(*s, j); break;
@@ -239,7 +247,7 @@ struct App {
       case P_STARRED: fillRepos(*s, j); break;
       case P_ASSIGNED: case P_NOTIFS: fillGlobalIssues(*s, j, purpose == P_NOTIFS); break;
       case P_UPDATE: { std::string nm = j["name"].str(); size_t b = nm.find("build "); int n = b == std::string::npos ? 0 : atoi(nm.c_str() + b + 6); if (n > RV_BUILD && RV_BUILD > 0) { updBuild = n; updNotes = j["body"].str(); buildHome(); } break; }
-      case P_ME: login = j["login"].str(); meName = j["name"].str(); mePub = j["public_repos"].num(-1) + j["total_private_repos"].num(0); meFol = j["followers"].num(-1); meFing = j["following"].num(-1); writeFile(dataDir + "/login.txt", login); buildHome(); break;
+      case P_ME: meRaw = r.body; login = j["login"].str(); meName = j["name"].str(); mePub = j["public_repos"].num(-1) + j["total_private_repos"].num(0); meFol = j["followers"].num(-1); meFing = j["following"].num(-1); writeFile(dataDir + "/login.txt", login); buildHome(); break;
       case P_DEVCODE:
         s->deviceCode = j["device_code"].str(); s->userCode = j["user_code"].str(); s->verifyUri = j["verification_uri"].str("https://github.com/login/device");
         s->interval = (int)std::max(5LL, j["interval"].num(5)); s->pollT = (float)s->interval;
@@ -494,12 +502,13 @@ struct App {
     add(I_REPO, "Open a repository", "Type it like user/repo", "#repo");
     if (!history.empty()) hdr("RECENT");
     for (auto& k : history) { Item it; it.icon = k.rfind("u:", 0) == 0 ? I_USER : I_REPO; it.title = k.substr(2); it.key = k; it.sub = k.rfind("u:", 0) == 0 ? "User" : "Repository"; h.items.push_back(it); }
-    if (loggedIn()) { hdr("ACCOUNT"); add(I_EXIT, "Sign out", login.empty() ? "" : "@" + login, "#logout"); }
+    hdr("ACCOUNT"); add(I_EDIT, "Settings", "Profile, account, notifications, keys and more", "#settings");
+    if (loggedIn()) add(I_EXIT, "Sign out", login.empty() ? "" : "@" + login, "#logout");
     if (h.items[h.sel < (int)h.items.size() ? h.sel : 0].key == "#hdr") h.sel = 0;
     h.sel = std::min(h.sel, (int)h.items.size() - 1);
   }
   int homeFixed = 1 << 20;
-  std::string meName; long long mePub = -1, meFol = -1, meFing = -1; int updBuild = 0; std::string updNotes;
+  std::string meRaw, meName; long long mePub = -1, meFol = -1, meFing = -1; int updBuild = 0; std::string updNotes;
   Screen& push(Kind k, const std::string& title, const std::string& crumb) { Screen s; s.k = k; s.uid = uidSeq++; s.title = title; s.crumb = crumb; st.push_back(s); dirty = true; return st.back(); }
   void openUser(std::string u) { remember("u:" + u); Screen& s = push(S_LIST, "مستودعات " + u, "@" + u); get(s, "https://api.github.com/users/" + urlEnc(u) + "/repos?sort=updated&per_page=100", P_USER); }
   void openMine() { Screen& s = push(S_LIST, "مستودعاتي", "@" + login); get(s, "https://api.github.com/user/repos?sort=updated&per_page=100&affiliation=owner,collaborator", P_MYREPOS); }
@@ -523,6 +532,83 @@ struct App {
     Screen& s = push(S_FILE, it.title, repo + "/" + it.key); s.repo = repo; s.path = it.key; s.sha = it.sha; s.md = isMd(it.title); s.mode = F_FILE; s.ref = ref;
     // private repos: raw.githubusercontent needs a token, the contents API works for both
     get(s, "https://api.github.com/repos/" + repo + "/contents/" + urlEnc(it.key, true) + (ref.empty() ? "" : "?ref=" + urlEnc(ref)), P_FILE, true);
+  }
+  // ---------- Settings (same order as github.com/settings) ----------
+  void showText(const std::string& title, const std::string& crumb, const std::string& text) { Screen& n = push(S_FILE, title, crumb); n.md = true; n.mode = F_FILE; n.src = splitLines(text); setFile(n, text); }
+  JVal meJson() { JVal j; if (!meRaw.empty()) parseJson(meRaw, j); return j; }
+  static std::string yn(bool b) { return b ? "Yes" : "No"; }
+  std::string maskedToken() { if (token.size() < 8) return token.empty() ? "(none)" : "****"; return token.substr(0, 4) + "..." + token.substr(token.size() - 4); }
+  void buildProfile(Screen& n) {
+    JVal j = meJson(); n.items.clear();
+    struct F { const char* k; const char* label; const char* key; } fs[] = { {"name", "Name", "name"}, {"bio", "Bio", "bio"}, {"company", "Company", "company"}, {"location", "Location", "location"}, {"blog", "Website", "blog"} };
+    for (auto& f : fs) { Item it; it.icon = I_EDIT; it.title = f.label; it.key = std::string("#f:") + f.k; it.sub = j[f.key].str(); if (it.sub.empty()) it.sub = "(not set)  X to edit"; n.items.push_back(it); }
+    Item u; u.icon = I_USER; u.title = "Username"; u.key = "#none"; u.sub = "@" + login + "  (cannot be changed here)"; n.items.push_back(u);
+  }
+  void buildInfo(Screen& n) {
+    std::string t; JVal a, b;
+    if (n.state == "emails") {
+      t = "# Emails\n\n"; if (parseJson(n.raw1, a)) { for (size_t i = 0; i < a.size(); i++) t += "- " + a[i]["email"].str() + "   " + (a[i]["primary"].b ? "[Primary] " : "") + (a[i]["verified"].b ? "[Verified] " : "[Unverified] ") + (a[i]["visibility"].isNull() ? "" : "(" + a[i]["visibility"].str() + ")") + "\n"; if (!a.size()) t += "No emails.\n"; }
+      t += "\n> Needs the user:email permission on your token. Manage emails on github.com.\n";
+    } else if (n.state == "keys") {
+      t = "# SSH keys\n\n"; if (parseJson(n.raw1, a)) { for (size_t i = 0; i < a.size(); i++) t += "- " + a[i]["title"].str() + "   " + a[i]["key"].str().substr(0, 30) + "...\n"; if (!a.size()) t += "No SSH keys.\n"; }
+      t += "\n# GPG keys\n\n"; if (!n.raw2.empty() && parseJson(n.raw2, b)) { for (size_t i = 0; i < b.size(); i++) t += "- " + b[i]["key_id"].str() + "   " + (b[i]["emails"].size() ? b[i]["emails"][(size_t)0]["email"].str() : "") + "\n"; if (!b.size()) t += "No GPG keys.\n"; }
+      t += "\n> Adding keys is done on github.com.\n";
+    }
+    n.src = splitLines(t); setFile(n, t);
+  }
+  void openSettings() {
+    Screen& n = push(S_SET, "Settings", loggedIn() ? "@" + login : "RepoView");
+    n.state = "root"; auto add = [&](int ic, const std::string& t, const std::string& sub, const std::string& key) { Item it; it.icon = ic; it.title = t; it.sub = sub; it.key = key; n.items.push_back(it); };
+    if (loggedIn()) {
+      add(I_USER, "Public profile", "Name, bio, company, location, website", "#set:profile");
+      add(I_KEY, "Account", "Username, plan and account details", "#set:account");
+      add(I_EDIT, "Appearance", "Theme and display", "#set:appearance");
+      add(I_CLOCK, "Notifications", "Inbox and mark all as read", "#set:notif");
+      add(I_FILE, "Billing and plans", "Plan, private repositories, storage", "#set:billing");
+      add(I_BOOK, "Emails", "Your email addresses", "#set:emails");
+      add(I_KEY, "Password and authentication", "Two-factor status and tokens", "#set:auth");
+      add(I_KEY, "SSH and GPG keys", "Keys added to your account", "#set:keys");
+      add(I_USER, "Organizations", "Organizations you belong to", "#set:orgs");
+      add(I_REPO, "Repositories", "All your repositories", "#set:repos");
+      add(I_LINK, "Developer settings", "Personal access token", "#set:dev");
+    } else add(I_KEY, "Sign in with a token", "Paste a personal access token", "#token");
+    add(I_ISSUE, "About RepoView", "Version " VERSION_STR " and build", "#set:about");
+    if (loggedIn()) { add(I_EXIT, "Sign out", "@" + login, "#logout"); }
+  }
+  void activateSetting(Screen& s, const Item& it) {
+    const std::string& k = it.key;
+    if (k == "#logout") { logout(); while (st.size() > 1) st.pop_back(); return; }
+    if (k == "#token") { openKb(K_TOKEN, "اكتب التوكن الشخصي", "", false); return; }
+    if (k.rfind("#f:", 0) == 0) { std::string f = k.substr(3); kbHold = f; JVal j = meJson(); openKb(K_PROFILE, "Edit " + it.title, j[f.c_str()].str(), f == "bio"); return; }
+    if (k == "#none" || k.rfind("#set:", 0) != 0) { if (k.rfind("u:", 0) == 0) openUser(k.substr(2)); else if (k == "#markread") request(s, "PUT", "https://api.github.com/notifications", "{}", P_MARKREAD); else if (k == "#notifs") { Screen& n = push(S_ISSUES, "Notifications", "Inbox"); get(n, "https://api.github.com/notifications?per_page=50", P_NOTIFS); } else if (k == "#changetoken") openKb(K_TOKEN, "اكتب التوكن الجديد", "", false); else if (k == "#signout") { logout(); while (st.size() > 1) st.pop_back(); } return; }
+    std::string w = k.substr(5); JVal j = meJson();
+    if (w == "profile") { Screen& n = push(S_SET, "Public profile", "@" + login); n.state = "profile"; buildProfile(n); return; }
+    if (w == "account") {
+      std::string t = "# Account\n\n- Username: @" + login + "\n- Name: " + j["name"].str() + "\n- Type: " + j["type"].str() + "\n- Member since: " + datefmt(j["created_at"].str()) + "\n- Plan: " + j["plan"]["name"].str() + "\n- Public repositories: " + itos(j["public_repos"].num()) + "\n- Followers: " + itos(j["followers"].num()) + "   Following: " + itos(j["following"].num()) + "\n- Profile: github.com/" + login + "\n\n> Changing the username, transferring or deleting the account is done on github.com.\n";
+      showText("Account", "@" + login, t); return;
+    }
+    if (w == "appearance") { showText("Appearance", "RepoView", "# Appearance\n\n- Theme: Dark (GitHub dark default)\n- Layout: 1920x1080 TV, controller navigation\n- Text direction: automatic (Arabic right-to-left, English left-to-right)\n\n> RepoView uses the dark theme on PS4. More themes are not available yet.\n"); return; }
+    if (w == "notif") { Screen& n = push(S_SET, "Notifications", "@" + login); n.state = "notif"; Item a; a.icon = I_CLOCK; a.title = "Inbox"; a.sub = "Your notifications"; a.key = "#notifs"; n.items.push_back(a); Item b; b.icon = I_PLUS; b.title = "Mark all as read"; b.sub = "Clear every unread notification"; b.key = "#markread"; n.items.push_back(b); return; }
+    if (w == "billing") {
+      std::string t = "# Billing and plans\n\n- Current plan: " + j["plan"]["name"].str() + "\n- Private repositories: " + itos(j["owned_private_repos"].num()) + " of " + itos(j["plan"]["private_repos"].num()) + "\n- Storage used: " + sizefmt(j["disk_usage"].num() * 1024) + " of " + sizefmt(j["plan"]["space"].num() * 1024) + "\n- Collaborators allowed: " + itos(j["plan"]["collaborators"].num()) + "\n\n> Payments and plan changes are done on github.com.\n";
+      showText("Billing and plans", "@" + login, t); return;
+    }
+    if (w == "emails") { Screen& n = push(S_FILE, "Emails", "@" + login); n.md = true; n.mode = F_FILE; n.state = "emails"; get(n, "https://api.github.com/user/emails", P_INFO1); return; }
+    if (w == "auth") {
+      std::string t = "# Password and authentication\n\n- Two-factor authentication: " + (j["two_factor_authentication"].t == JVal::BOOL ? yn(j["two_factor_authentication"].b) : std::string("unknown")) + "\n- Signed in on PS4 with: personal access token (" + maskedToken() + ")\n\n> Passwords and two-factor are changed on github.com. GitHub does not accept email and password in apps.\n";
+      showText("Password and authentication", "@" + login, t); return;
+    }
+    if (w == "keys") { Screen& n = push(S_FILE, "SSH and GPG keys", "@" + login); n.md = true; n.mode = F_FILE; n.state = "keys"; get(n, "https://api.github.com/user/keys", P_INFO1); get(n, "https://api.github.com/user/gpg_keys", P_INFO2); return; }
+    if (w == "orgs") { Screen& n = push(S_SET, "Organizations", "@" + login); n.state = "orgs"; get(n, "https://api.github.com/user/orgs", P_SETLIST); return; }
+    if (w == "repos") { openMine(); return; }
+    if (w == "dev") {
+      Screen& n = push(S_SET, "Developer settings", "Personal access token"); n.state = "dev";
+      Item a; a.icon = I_KEY; a.title = "Personal access token"; a.sub = maskedToken() + "   (stored on this PS4)"; a.key = "#none"; n.items.push_back(a);
+      Item b; b.icon = I_EDIT; b.title = "Change token"; b.sub = "Paste a new token"; b.key = "#changetoken"; n.items.push_back(b);
+      Item c; c.icon = I_EXIT; c.title = "Remove token and sign out"; c.sub = "Deletes token.txt from this PS4"; c.key = "#signout"; n.items.push_back(c);
+      Item d; d.icon = I_LINK; d.title = "OAuth app (device code login)"; d.sub = clientId.empty() ? "Not configured" : "Client ID " + clientId; d.key = "#none"; n.items.push_back(d); return;
+    }
+    if (w == "about") { std::string t = std::string("# RepoView\n\n- Version: ") + VERSION_STR + "\n- Build: " + (RV_BUILD > 0 ? itos(RV_BUILD) : std::string("dev")) + "\n- Data folder: " + dataDir + "\n- Rate limit: " + (loggedIn() ? "5000" : "60") + " requests per hour\n- Source: github.com/20091211mn/ps4-github\n\n> A native GitHub client for PS4. It uses the real GitHub API, so everything you change here shows up in the GitHub app.\n"; if (updBuild > RV_BUILD) t += "\n## Update available: build " + itos(updBuild) + "\n"; showText("About RepoView", "RepoView", t); return; }
   }
   void openBranches(Screen& d) { std::string repo = d.repo; std::string db = d.defBranch, rf = d.ref; Screen& n = push(S_BR, "Branches", repo); n.repo = repo; n.defBranch = db; n.ref = rf; get(n, "https://api.github.com/repos/" + repo + "/branches?per_page=100", P_BRANCHES); }
   void openCommits(Screen& d) { std::string repo = d.repo; Screen& n = push(S_CM, "Commits", repo + (d.ref.empty() ? "" : "  @" + d.ref)); n.repo = repo; get(n, "https://api.github.com/repos/" + repo + "/commits?per_page=50" + (d.ref.empty() ? "" : "&sha=" + urlEnc(d.ref)), P_COMMITS); }
@@ -558,7 +644,7 @@ struct App {
     s.autoT = 4;
   }
   void retry(Screen& s) {
-    if (s.pending) return;
+    if (s.pending || s.reqs.empty()) return;
     auto again = s.reqs; s.err.clear();
     if (s.k == S_FILE) { s.lines.clear(); s.raw1.clear(); s.raw2.clear(); s.editing = false; s.modified = false; } else if (s.k != S_HOME) s.items.clear();
     for (auto& q : again) request(s, q.method, q.url, q.body, q.purpose, q.raw);
@@ -585,6 +671,7 @@ struct App {
       if (it.key == "#token") { openKb(K_TOKEN, "اكتب التوكن الشخصي", "", false); return; }
       if (it.key == "#hdr") return;
       if (it.key == "#mine") { openMine(); return; }
+      if (it.key == "#settings") { openSettings(); return; }
       if (it.key == "#newrepo") { openKb(K_NEWREPO, "اسم المستودع الجديد", "", false); return; }
       if (it.key == "#starred") { Screen& n = push(S_LIST, "Starred", ""); get(n, "https://api.github.com/user/starred?per_page=100", P_STARRED); return; }
       if (it.key == "#issues") { Screen& n = push(S_ISSUES, "Issues", "Assigned to you"); get(n, "https://api.github.com/issues?filter=assigned&state=open&per_page=50", P_ASSIGNED); return; }
@@ -606,6 +693,7 @@ struct App {
       openIssue(it.repo.empty() ? s.repo : it.repo, it.num); return;
     }
     if (s.k == S_RUNS) { openRun(s.repo, it.num); return; }
+    if (s.k == S_SET) { activateSetting(s, it); return; }
     if (s.k == S_BR) { std::string repo = s.repo, b = it.title, db = s.defBranch; while (!st.empty() && !(st.back().k == S_DIR && st.back().path.empty())) st.pop_back(); if (!st.empty()) st.pop_back(); openRepo(repo, "", b == db ? "" : b); return; }
     if (s.k == S_CM) { Screen& n = push(S_FILE, "Commit " + it.key.substr(0, 7), s.repo); n.repo = s.repo; n.mode = F_FILE; n.md = false; get(n, "https://api.github.com/repos/" + s.repo + "/commits/" + it.key, P_COMMIT); return; }
     if (s.k == S_SC) { openFile(s.repo, it, ""); return; }
@@ -679,6 +767,7 @@ struct App {
     switch (kbTarget) {
       case K_QUERY: query = trimS(txt); saveState(); buildHome(); break;
       case K_NEWREPO: { std::string nm = trimS(txt); if (nm.empty() || nm.find(' ') != std::string::npos || nm.find('/') != std::string::npos) { showToast("الاسم بدون مسافات أو /"); return; } request(st[0], "POST", "https://api.github.com/user/repos", "{\"name\":" + jstr(nm) + ",\"auto_init\":true,\"private\":false}", P_NEWREPO); showToast("جاري الإنشاء..."); break; }
+      case K_PROFILE: { std::string f = kbHold; request(*s, "PATCH", "https://api.github.com/user", "{\"" + f + "\":" + jstr(trimS(txt)) + "}", P_PROFSAVE); showToast("جاري الحفظ..."); break; }
       case K_CSEARCH: { std::string q = trimS(txt); if (q.empty()) return; std::string repo = s->repo; Screen& n = push(S_SC, "بحث الكود: " + q, repo); n.repo = repo; get(n, "https://api.github.com/search/code?per_page=30&q=" + urlEnc(q) + "+repo:" + repo, P_CSEARCH); break; }
       case K_TOKEN: { std::string t = trimS(txt); if (t.size() < 20) { showToast("التوكن قصير. تأكد منه."); return; } token = t; writeFile(dataDir + "/token.txt", token); buildHome(); get(st[0], "https://api.github.com/user", P_ME); showToast("نتحقق من التوكن..."); break; }
       case K_LINE: if (s->cur < (int)s->src.size() && s->src[s->cur] != txt) { s->src[s->cur] = txt; s->modified = true; } break;
@@ -1109,6 +1198,7 @@ struct App {
       case S_LIST: hints({{B_CROSS, "فتح المستودع"}, {B_L1, "صفحة"}, {B_SQUARE, "تحديث"}, {B_TRI, "الرئيسية"}, {B_CIRCLE, "رجوع"}}); break;
       case S_DIR: if (!s.path.empty()) hints({{B_CROSS, "فتح"}, {B_R1, "صفحة"}, {B_SQUARE, "تحديث"}, {B_CIRCLE, "رجوع"}}); else hints({{B_CROSS, "فتح"}, {B_L2, "Issues"}, {B_R1, "PRs"}, {B_R2, "Actions"}, {B_TRI, "README"}, {B_SQUARE, "تحديث"}, {B_CIRCLE, "رجوع"}}); break;
       case S_ISSUES: hints({{B_CROSS, "فتح"}, {B_TRI, s.closedFilter ? "المفتوحة" : "المقفولة"}, {B_SQUARE, "تحديث"}, {B_CIRCLE, "رجوع"}}); break;
+      case S_SET: hints({{B_CROSS, "فتح / تعديل"}, {B_SQUARE, "تحديث"}, {B_CIRCLE, "رجوع"}}); break;
       case S_BR: hints({{B_CROSS, "اختيار الفرع"}, {B_SQUARE, "تحديث"}, {B_CIRCLE, "رجوع"}}); break;
       case S_CM: hints({{B_CROSS, "التفاصيل"}, {B_L1, "صفحة"}, {B_SQUARE, "تحديث"}, {B_CIRCLE, "رجوع"}}); break;
       case S_SC: hints({{B_CROSS, "فتح الملف"}, {B_SQUARE, "تحديث"}, {B_CIRCLE, "رجوع"}}); break;

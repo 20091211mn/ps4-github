@@ -45,7 +45,13 @@ for path in ['', 'native', 'native/src', 'godot', 'godot/scripts', 'tools', '.gi
 put('https://api.github.com/repos/%s/readme' % repo, open(os.path.join(src, 'README.md'), 'rb').read())
 # ---- signed-in features ----
 J=json.dumps; me='20091211mn'
-put('https://api.github.com/user', J({"login": me, "name": "Mohamed", "public_repos": 3, "followers": 12, "following": 7}))
+put('https://api.github.com/user', J({"login": me, "name": "Mohamed", "bio": "PS4 homebrew dev", "company": None, "location": "Tripoli", "blog": "", "type": "User", "created_at": "2019-05-01T10:00:00Z", "public_repos": 3, "owned_private_repos": 1, "disk_usage": 51200, "followers": 12, "following": 7, "two_factor_authentication": True, "plan": {"name": "free", "space": 976562499, "private_repos": 10000, "collaborators": 0}}))
+put('PATCH https://api.github.com/user', J({"login": me, "name": "Mohamed A", "bio": "PS4 homebrew dev", "location": "Tripoli", "public_repos": 3, "followers": 12, "following": 7, "plan": {"name": "free"}}))
+put('PUT https://api.github.com/notifications', '')
+put('https://api.github.com/user/emails', J([{"email": "me@example.com", "primary": True, "verified": True, "visibility": "private"}]))
+put('https://api.github.com/user/keys', J([{"title": "laptop", "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIabcdefghijklmnop"}]))
+put('https://api.github.com/user/gpg_keys', J([]))
+put('https://api.github.com/user/orgs', J([{"login": "my-org", "description": "Team org"}]))
 put('https://api.github.com/user/starred?per_page=100', json.dumps([repoObj('torvalds/linux', 'Linux kernel source tree', 'C', 190000), repoObj('godotengine/godot', 'Godot Engine', 'C++', 95000)]))
 put('https://api.github.com/issues?filter=assigned&state=open&per_page=50', json.dumps([{"number": 7, "title": "Crash on start", "created_at": "2026-12-10T10:00:00Z", "repository": {"full_name": "20091211mn/war"}}, {"number": 3, "title": "Add dark mode", "created_at": "2026-12-01T10:00:00Z", "pull_request": {}, "repository": {"full_name": "20091211mn/ps4-github"}}]))
 put('https://api.github.com/notifications?per_page=50', json.dumps([{"unread": True, "updated_at": "2026-12-14T10:00:00Z", "repository": {"full_name": "20091211mn/war"}, "subject": {"title": "Crash on start", "type": "Issue", "url": "https://api.github.com/repos/20091211mn/war/issues/7"}}, {"unread": False, "updated_at": "2026-12-12T10:00:00Z", "repository": {"full_name": "a/b"}, "subject": {"title": "Release v2", "type": "Release", "url": "https://api.github.com/repos/a/b/releases/9"}}]))
