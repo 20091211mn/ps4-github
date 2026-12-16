@@ -67,3 +67,7 @@ GitHub يسمح بـ 60 طلب في الساعة بدون حساب. باش تو�
 
 - Star / Watch / Fork: صفوف تحت README في صفحة الريبو (تحتاج تسجيل دخول).
 - New repository: من الرئيسية (MY WORK) تكتب الاسم ويتعمل مستودع عام مع README.
+
+- Branches: صف Branch تحت README يبدّل الفرع (التصفح والتعديل على الفرع المختار).
+- Commits: قائمة + تفاصيل الـ commit مع الـ diff.
+- Search code (يحتاج تسجيل دخول) و Download ZIP (يحفظ في /data/repoview/، الحد 40 ميغا) في آخر قائمة الملفات.

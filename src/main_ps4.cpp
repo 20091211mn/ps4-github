@@ -155,7 +155,7 @@ static Resp doReq(const Req& r, int mode) {
       if (n < 0) { snprintf(eb, sizeof eb, "0x%08X", n); out.err = eb; break; }
       if (n == 0) break;
       out.body.append(buf, n);
-      if (out.body.size() > 4 * 1024 * 1024) break;
+      if (out.body.size() > (r.url.find("zipball") != std::string::npos ? 40u : 4u) * 1024 * 1024) break;
     }
   }
 done:
