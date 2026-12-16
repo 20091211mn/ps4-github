@@ -62,3 +62,5 @@ GitHub يسمح بـ 60 طلب في الساعة بدون حساب. باش تو�
 ## v2.1
 - صفحة رئيسية بشكل GitHub: بطاقة الحساب (repos / followers / following)، شريط بحث، MY WORK (Issues المسندة لك، Repositories، Starred، Notifications)، EXPLORE، RECENT.
 - فحص التحديثات: يظهر بانر أخضر على الرئيسية إذا فيه build أحدث في Releases.
+
+- Pull requests: من صفحة الريبو اضغط R1 (مفتوحة/مقفولة بالمثلث). يفتح PR كنقاش (تعليقات + قفل).

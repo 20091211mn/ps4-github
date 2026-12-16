@@ -97,7 +97,7 @@ struct Screen {
   // editing (F_FILE)
   bool editing = false, modified = false, trailingNl = true; std::vector<std::string> src; int cur = 0, escroll = 0; float quitArm = 0;
   // issue / run detail
-  long long num = 0; std::string state, raw1, raw2; bool closedFilter = false;
+  long long num = 0; std::string state, raw1, raw2; bool closedFilter = false, prs = false;
   // login
   std::string deviceCode, userCode, verifyUri; float pollT = 0; int interval = 5;
   float autoT = 0; bool live = false;
@@ -148,7 +148,7 @@ struct App {
 
   // ---------- networking ----------
   enum Purpose { P_USER, P_SEARCH, P_REPO, P_CONTENTS, P_README, P_FILE, P_ME, P_MYREPOS, P_DEVCODE, P_POLL, P_ISSUES, P_ISSUE, P_COMMENTS,
-                 P_NEWISSUE, P_COMMENT, P_ISSUESTATE, P_RUNS, P_JOBS, P_RUN, P_RERUN, P_SAVE, P_LASTC, P_ARTS, P_STARRED, P_ASSIGNED, P_NOTIFS, P_UPDATE };
+                 P_NEWISSUE, P_COMMENT, P_ISSUESTATE, P_RUNS, P_JOBS, P_RUN, P_RERUN, P_SAVE, P_LASTC, P_ARTS, P_PULLS, P_STARRED, P_ASSIGNED, P_NOTIFS, P_UPDATE };
   static bool isWrite(int p) { return p == P_NEWISSUE || p == P_COMMENT || p == P_ISSUESTATE || p == P_RERUN || p == P_SAVE; }
   void request(Screen& s, const std::string& method, const std::string& url, const std::string& body, int purpose, bool raw = false) {
     int id = reqSeq++;
@@ -229,7 +229,7 @@ struct App {
         else s->err = "خطأ في تسجيل الدخول: " + e;
         break;
       }
-      case P_ISSUES: fillIssues(*s, j); break;
+      case P_ISSUES: case P_PULLS: fillIssues(*s, j); break;
       case P_ISSUE: s->raw1 = r.body; s->state = j["state"].str(); buildIssue(*s); break;
       case P_COMMENTS: s->raw2 = r.body; buildIssue(*s); break;
       case P_NEWISSUE: { long long n = j["number"].num(); std::string repo = s->repo; showToast("تم فتح Issue #" + itos(n)); retry(*s); openIssue(repo, n); break; }
@@ -280,15 +280,20 @@ struct App {
   }
   void fillIssues(Screen& s, const JVal& arr) {
     s.items.clear();
-    if (loggedIn()) { Item n; n.icon = I_PLUS; n.title = "Issue جديد"; n.key = "#new"; n.sub = "اكتب عنوان ووصف"; n.color = Col::GREEN; s.items.push_back(n); }
+    if (loggedIn() && !s.prs) { Item n; n.icon = I_PLUS; n.title = "Issue جديد"; n.key = "#new"; n.sub = "اكتب عنوان ووصف"; n.color = Col::GREEN; s.items.push_back(n); }
     for (size_t i = 0; i < arr.size(); i++) {
-      const JVal& e = arr[i]; if (!e["pull_request"].isNull()) continue;
+      const JVal& e = arr[i]; if (!s.prs && !e["pull_request"].isNull()) continue;
       Item it; it.icon = I_ISSUE; it.num = e["number"].num(); it.title = "#" + itos(it.num) + "  " + e["title"].str(); it.key = "#issue";
       it.sub = "@" + e["user"]["login"].str() + "  \xC2\xB7  " + datefmt(e["created_at"].str()) + "  \xC2\xB7  " + itos(e["comments"].num()) + " رد";
       bool open = e["state"].str() == "open"; it.right = open ? "مفتوح" : "مقفول"; it.color = open ? Col::GREEN : Col::PURPLE;
+      if (s.prs) {
+        bool merged = !e["merged_at"].isNull() && !e["merged_at"].str().empty(), draft = e["draft"].b;
+        it.sub = "@" + e["user"]["login"].str() + "  \xC2\xB7  " + e["head"]["ref"].str() + " \xE2\x86\x92 " + e["base"]["ref"].str() + "  \xC2\xB7  " + datefmt(e["created_at"].str());
+        it.right = merged ? "Merged" : draft ? "Draft" : open ? "Open" : "Closed"; it.color = merged ? Col::PURPLE : draft ? Col::MUTED : open ? Col::GREEN : RGB(248, 81, 73);
+      }
       s.items.push_back(it);
     }
-    if (s.items.size() <= (loggedIn() ? 1u : 0u)) s.err = s.closedFilter ? "ما فيش Issues مقفولة." : "ما فيش Issues مفتوحة.";
+    if (s.items.size() <= (loggedIn() && !s.prs ? 1u : 0u)) s.err = s.prs ? (s.closedFilter ? "ما فيش Pull requests مقفولة." : "ما فيش Pull requests مفتوحة.") : s.closedFilter ? "ما فيش Issues مقفولة." : "ما فيش Issues مفتوحة.";
     s.sel = std::min(s.sel, std::max(0, (int)s.items.size() - 1));
   }
   void fillGlobalIssues(Screen& s, const JVal& arr, bool notifs) {
@@ -482,6 +487,10 @@ struct App {
   void openIssues(std::string repo, bool closed = false) {
     Screen& s = push(S_ISSUES, closed ? "Issues المقفولة" : "Issues", repo); s.repo = repo; s.closedFilter = closed;
     get(s, "https://api.github.com/repos/" + repo + "/issues?state=" + (closed ? "closed" : "open") + "&per_page=50", P_ISSUES);
+  }
+  void openPulls(std::string repo, bool closed = false) {
+    Screen& s = push(S_ISSUES, closed ? "Pull requests المقفولة" : "Pull requests", repo); s.repo = repo; s.closedFilter = closed; s.prs = true;
+    get(s, "https://api.github.com/repos/" + repo + "/pulls?state=" + (closed ? "closed" : "open") + "&per_page=50", P_PULLS);
   }
   void openIssue(std::string repo, long long n) {
     Screen& s = push(S_FILE, "Issue #" + itos(n), repo); s.repo = repo; s.num = n; s.md = true; s.mode = F_ISSUE;
@@ -718,14 +727,14 @@ struct App {
     }
     if (p & B_TRI) {
       if (s.k == S_DIR) openReadme(s.repo);
-      else if (s.k == S_ISSUES) { if (s.repo.empty()) return; std::string r = s.repo; bool c = !s.closedFilter; st.pop_back(); openIssues(r, c); }
+      else if (s.k == S_ISSUES) { if (s.repo.empty()) return; std::string r = s.repo; bool c = !s.closedFilter, pr = s.prs; st.pop_back(); if (pr) openPulls(r, c); else openIssues(r, c); }
       else if (s.k == S_RUNS) { if (!s.items.empty()) rerun(s, s.items[s.sel].num, s.items[s.sel].lang); }
       else if (s.k != S_HOME) { while (st.size() > 1) st.pop_back(); buildHome(); }
       return;
     }
     if (p & B_SQUARE) { if (s.k == S_HOME) openKb(K_QUERY, "اكتب الاسم", query, false); else retry(s); return; }
     if (p & B_OPTIONS) { while (st.size() > 1) st.pop_back(); buildHome(); return; }
-    if (s.k == S_DIR) { std::string rp = s.repo; if (p & B_L2) { openIssues(rp); return; } if (p & B_R2) { openRuns(rp); return; } }
+    if (s.k == S_DIR) { std::string rp = s.repo; if (p & B_L2) { openIssues(rp); return; } if (p & B_R2) { openRuns(rp); return; } if ((p & B_R1) && dirHead(s) > 100) { openPulls(rp); return; } }
     int n = (int)s.items.size(); if (!n) return;
     int vr = std::max(1, visibleRows());
     if (p & B_DOWN) s.sel = (s.sel + 1) % n;
@@ -891,7 +900,7 @@ struct App {
     if (!s.info3.empty()) cv.textR(FONT_S, R0, cy + 9, s.info3, Col::MUTED, 700);
     // tab bar (Code / Issues / Actions), Code active like GitHub
     int ty = y + 182; cv.fill(MX, ty + 52, W - 2 * MX, 2, Col::BORDER);
-    struct Tab { const char* n; std::string badge; const char* key; bool act; }; Tab tabs[] = { {"Code", "", "", true}, {"Issues", s.openIssues >= 0 ? kfmt(s.openIssues) : "", "L2", false}, {"Actions", "", "R2", false} };
+    struct Tab { const char* n; std::string badge; const char* key; bool act; }; Tab tabs[] = { {"Code", "", "", true}, {"Issues", s.openIssues >= 0 ? kfmt(s.openIssues) : "", "L2", false}, {"Pull requests", "", "R1", false}, {"Actions", "", "R2", false} };
     int tx = L0; for (auto& t : tabs) {
       int tw = Canvas::width(FONT_S, t.n); cv.text(FONT_S, tx, ty + 8, t.n, t.act ? Col::TEXT : Col::MUTED); int ex = tx + tw;
       if (!t.badge.empty()) { int bw = Canvas::width(FONT_S, t.badge) + 22; cv.rrect(ex + 12, ty + 6, bw, 34, 17, Col::PANEL2); cv.textC(FONT_S, ex + 12 + bw / 2, ty + 7, t.badge, Col::TEXT); ex += 12 + bw; }
@@ -1042,7 +1051,7 @@ struct App {
     switch (s.k) {
       case S_HOME: hints({{B_CROSS, "فتح"}, {B_SQUARE, "كتابة"}, {B_CIRCLE, "رجوع"}}); break;
       case S_LIST: hints({{B_CROSS, "فتح المستودع"}, {B_L1, "صفحة"}, {B_SQUARE, "تحديث"}, {B_TRI, "الرئيسية"}, {B_CIRCLE, "رجوع"}}); break;
-      case S_DIR: hints({{B_CROSS, "فتح"}, {B_L2, "Issues"}, {B_R2, "Actions"}, {B_TRI, "README"}, {B_SQUARE, "تحديث"}, {B_CIRCLE, "رجوع"}}); break;
+      case S_DIR: hints({{B_CROSS, "فتح"}, {B_L2, "Issues"}, {B_R1, "PRs"}, {B_R2, "Actions"}, {B_TRI, "README"}, {B_SQUARE, "تحديث"}, {B_CIRCLE, "رجوع"}}); break;
       case S_ISSUES: hints({{B_CROSS, "فتح"}, {B_TRI, s.closedFilter ? "المفتوحة" : "المقفولة"}, {B_SQUARE, "تحديث"}, {B_CIRCLE, "رجوع"}}); break;
       case S_RUNS: hints({{B_CROSS, "التفاصيل"}, {B_TRI, "إعادة التشغيل"}, {B_SQUARE, "تحديث"}, {B_CIRCLE, "رجوع"}}); break;
       case S_LOGIN: hints({{B_CIRCLE, "إلغاء"}}); break;

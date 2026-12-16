@@ -82,5 +82,7 @@ put('https://api.github.com/repos/%s/actions/runs/101/artifacts?per_page=30' % r
 put('https://api.github.com/repos/%s/commits?per_page=1' % repo, J([{"author": {"login": "20091211mn"}, "commit": {"message": "Android: declare Bluetooth permissions in the gradle manifest so the app\n\nlong body", "author": {"name": "x", "date": "2026-12-15T13:20:11Z"}}}]))
 put('POST https://api.github.com/repos/%s/actions/runs/101/rerun-failed-jobs' % repo, J({}))
 put('PUT https://api.github.com/repos/%s/contents/tools/make-lang.py' % repo, J({"content": {"sha": "newsha"}}))
+put('https://api.github.com/repos/%s/pulls?state=open&per_page=50' % repo, json.dumps([{"number": 12, "title": "Add team balance", "state": "open", "draft": False, "merged_at": None, "created_at": "2026-12-12T10:00:00Z", "user": {"login": "ali"}, "head": {"ref": "balance"}, "base": {"ref": "main"}}, {"number": 11, "title": "WIP: new map", "state": "open", "draft": True, "merged_at": None, "created_at": "2026-12-10T10:00:00Z", "user": {"login": "sara"}, "head": {"ref": "map"}, "base": {"ref": "main"}}]))
+put('https://api.github.com/repos/%s/pulls?state=closed&per_page=50' % repo, json.dumps([{"number": 9, "title": "Fix spawn", "state": "closed", "draft": False, "merged_at": "2026-12-01T10:00:00Z", "created_at": "2026-11-30T10:00:00Z", "user": {"login": "ali"}, "head": {"ref": "spawn"}, "base": {"ref": "main"}}]))
 open(os.path.join(out, 'index.txt'), 'w').write('\n'.join(idx) + '\n')
 print(len(idx), 'fixtures')
