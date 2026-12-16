@@ -97,14 +97,14 @@ struct Screen {
   // editing (F_FILE)
   bool editing = false, modified = false, trailingNl = true; std::vector<std::string> src; int cur = 0, escroll = 0; float quitArm = 0;
   // issue / run detail
-  long long num = 0; std::string state, raw1, raw2; bool closedFilter = false, prs = false;
+  long long num = 0; std::string state, raw1, raw2; bool closedFilter = false, prs = false, starred = false, watching = false;
   // login
   std::string deviceCode, userCode, verifyUri; float pollT = 0; int interval = 5;
   float autoT = 0; bool live = false;
   struct Again { std::string method, url, body; int purpose; bool raw; }; std::vector<Again> reqs; // for retry
 };
 
-enum KbTarget { K_QUERY, K_LINE, K_COMMIT, K_COMMENT, K_ISSUE_TITLE, K_ISSUE_BODY, K_TOKEN };
+enum KbTarget { K_QUERY, K_LINE, K_COMMIT, K_COMMENT, K_ISSUE_TITLE, K_ISSUE_BODY, K_TOKEN, K_NEWREPO };
 
 struct App {
   static const int W = 1920, H = 1080, MX = 110, TOP = 210, BOT = 965;
@@ -148,8 +148,8 @@ struct App {
 
   // ---------- networking ----------
   enum Purpose { P_USER, P_SEARCH, P_REPO, P_CONTENTS, P_README, P_FILE, P_ME, P_MYREPOS, P_DEVCODE, P_POLL, P_ISSUES, P_ISSUE, P_COMMENTS,
-                 P_NEWISSUE, P_COMMENT, P_ISSUESTATE, P_RUNS, P_JOBS, P_RUN, P_RERUN, P_SAVE, P_LASTC, P_ARTS, P_PULLS, P_STARRED, P_ASSIGNED, P_NOTIFS, P_UPDATE };
-  static bool isWrite(int p) { return p == P_NEWISSUE || p == P_COMMENT || p == P_ISSUESTATE || p == P_RERUN || p == P_SAVE; }
+                 P_NEWISSUE, P_COMMENT, P_ISSUESTATE, P_RUNS, P_JOBS, P_RUN, P_RERUN, P_SAVE, P_LASTC, P_ARTS, P_ISSTAR, P_ISWATCH, P_STARSET, P_WATCHSET, P_FORK, P_NEWREPO, P_PULLS, P_STARRED, P_ASSIGNED, P_NOTIFS, P_UPDATE };
+  static bool isWrite(int p) { return p == P_NEWISSUE || p == P_COMMENT || p == P_ISSUESTATE || p == P_RERUN || p == P_SAVE || p == P_STARSET || p == P_WATCHSET || p == P_FORK || p == P_NEWREPO; }
   void request(Screen& s, const std::string& method, const std::string& url, const std::string& body, int purpose, bool raw = false) {
     int id = reqSeq++;
     bool api = url.rfind("https://api.github.com/", 0) == 0;
@@ -183,6 +183,10 @@ struct App {
     if (!ok) {
       if (purpose == P_ME && r.status == 401) { logout(); showToast("انتهت صلاحية تسجيل الدخول."); return; }
       if (purpose == P_ME) return;
+      if (purpose == P_ISSTAR) { s->starred = false; refreshActions(*s); return; }
+      if (purpose == P_ISWATCH) { s->watching = false; refreshActions(*s); return; }
+      if (purpose == P_STARSET) { s->starred = !s->starred; s->nStar += s->starred ? 1 : -1; refreshActions(*s); showToast(httpErrD(r, purpose)); return; }
+      if (purpose == P_WATCHSET) { s->watching = !s->watching; refreshActions(*s); showToast(httpErrD(r, purpose)); return; }
       if (purpose == P_LASTC || purpose == P_ARTS || purpose == P_UPDATE) return;
       if (purpose == P_README && s->k == S_DIR) return;
       if (purpose == P_RUN || (purpose == P_REPO && s->k == S_RUNS)) return;
@@ -190,8 +194,14 @@ struct App {
       s->err = httpErrD(r, purpose); return;
     }
     if (purpose == P_FILE || purpose == P_README) { if (s->k == S_FILE) { s->src = splitLines(r.body); s->trailingNl = !r.body.empty() && r.body.back() == '\n'; if (s->trailingNl) s->src.pop_back(); setFile(*s, r.body); } return; }
+    if (purpose == P_ISSTAR) { s->starred = true; refreshActions(*s); return; }
+    if (purpose == P_ISWATCH) { JVal w; s->watching = parseJson(r.body, w) ? w["subscribed"].b : true; refreshActions(*s); return; }
+    if (purpose == P_STARSET) { showToast(s->starred ? "تم عمل Star." : "تم إلغاء الـ Star."); return; }
+    if (purpose == P_WATCHSET) { showToast(s->watching ? "تم تفعيل المتابعة (Watch)." : "تم إلغاء المتابعة."); return; }
     JVal j; if (!parseJson(r.body, j)) { s->err = "رد غير مفهوم من الخادم."; return; }
     switch (purpose) {
+      case P_FORK: showToast("تم عمل Fork: " + j["full_name"].str() + " (يجهز خلال ثواني)"); remember("r:" + j["full_name"].str()); break;
+      case P_NEWREPO: { std::string fn = j["full_name"].str(); showToast("تم إنشاء " + fn); if (!fn.empty()) openRepo(fn); break; }
       case P_USER: case P_MYREPOS: fillRepos(*s, j); break;
       case P_SEARCH: fillRepos(*s, j["items"]); break;
       case P_REPO: {
@@ -261,10 +271,18 @@ struct App {
     }
     if (s.items.empty()) s.err = "ما فيش مستودعات.";
   }
+  void refreshActions(Screen& s) {
+    for (auto& it : s.items) {
+      if (it.key == "#star") { it.title = s.starred ? "Unstar" : "Star"; it.sub = s.starred ? "You starred this repository" : "Star this repository"; it.color = s.starred ? Col::YELLOW : 0; }
+      else if (it.key == "#watch") { it.title = s.watching ? "Unwatch" : "Watch"; it.sub = s.watching ? "You are getting notifications" : "Get notifications about this repository"; }
+      else if (it.key == "#fork") { it.title = "Fork"; it.sub = "Create a copy under your account"; }
+    }
+  }
   void fillDir(Screen& s, const JVal& arr) {
     s.items.clear();
     if (s.path.empty()) {
       Item rd; rd.icon = I_BOOK; rd.title = "README"; rd.key = "#readme"; rd.sub = "اقرأ وصف المشروع (مثل README في GitHub)"; s.items.push_back(rd);
+      if (loggedIn()) { const char* ks[3] = {"#star", "#watch", "#fork"}; int ic[3] = {I_STAR, I_USER, I_REPO}; for (int k = 0; k < 3; k++) { Item a; a.icon = ic[k]; a.key = ks[k]; s.items.push_back(a); } refreshActions(s); }
     } else { Item up; up.icon = I_DIR; up.title = ".."; up.key = "#up"; s.items.push_back(up); }
     std::vector<Item> dirs, files;
     for (size_t i = 0; i < arr.size(); i++) {
@@ -440,6 +458,7 @@ struct App {
       hdr("MY WORK");
       add(I_ISSUE, "Issues", "Assigned to you", "#issues");
       add(I_REPO, "Repositories", login.empty() ? "All your repositories, including private" : "@" + login, "#mine", mePub >= 0 ? kfmt(mePub) : "");
+      add(I_PLUS, "New repository", "Create an empty repository", "#newrepo"); h.items.back().color = Col::GREEN;
       add(I_STAR, "Starred", "Repositories you starred", "#starred");
       add(I_CLOCK, "Notifications", "Your inbox", "#notifs");
     } else {
@@ -471,7 +490,8 @@ struct App {
   void openRepo(std::string full, const std::string& path = "") {
     if (path.empty()) remember("r:" + full);
     Screen& s = push(S_DIR, full, path.empty() ? full : full + "/" + path); s.repo = full; s.path = path;
-    if (path.empty()) { get(s, "https://api.github.com/repos/" + full, P_REPO); get(s, "https://api.github.com/repos/" + full + "/commits?per_page=1", P_LASTC); }
+    if (path.empty()) { get(s, "https://api.github.com/repos/" + full, P_REPO); get(s, "https://api.github.com/repos/" + full + "/commits?per_page=1", P_LASTC);
+      if (loggedIn()) { get(s, "https://api.github.com/user/starred/" + full, P_ISSTAR); get(s, "https://api.github.com/repos/" + full + "/subscription", P_ISWATCH); } }
     else { Screen* root = nullptr; for (auto& x : st) if (x.k == S_DIR && x.repo == full && x.path.empty()) root = &x; if (root) { s.info1 = root->info1; s.info2 = root->info2; s.info3 = root->info3; } }
     get(s, "https://api.github.com/repos/" + full + "/contents/" + urlEnc(path, true), P_CONTENTS);
   }
@@ -542,6 +562,7 @@ struct App {
       if (it.key == "#token") { openKb(K_TOKEN, "اكتب التوكن الشخصي", "", false); return; }
       if (it.key == "#hdr") return;
       if (it.key == "#mine") { openMine(); return; }
+      if (it.key == "#newrepo") { openKb(K_NEWREPO, "اسم المستودع الجديد", "", false); return; }
       if (it.key == "#starred") { Screen& n = push(S_LIST, "Starred", ""); get(n, "https://api.github.com/user/starred?per_page=100", P_STARRED); return; }
       if (it.key == "#issues") { Screen& n = push(S_ISSUES, "Issues", "Assigned to you"); get(n, "https://api.github.com/issues?filter=assigned&state=open&per_page=50", P_ASSIGNED); return; }
       if (it.key == "#notifs") { Screen& n = push(S_ISSUES, "Notifications", "Inbox"); get(n, "https://api.github.com/notifications?per_page=50", P_NOTIFS); return; }
@@ -565,6 +586,9 @@ struct App {
     if (s.k == S_DIR) {
       std::string repo = s.repo;
       if (it.key == "#readme") { openReadme(repo); return; }
+      if (it.key == "#star") { if (s.pending > 0) return; s.starred = !s.starred; s.nStar += s.starred ? 1 : -1; refreshActions(s); request(s, s.starred ? "PUT" : "DELETE", "https://api.github.com/user/starred/" + repo, "", P_STARSET); return; }
+      if (it.key == "#watch") { if (s.pending > 0) return; s.watching = !s.watching; refreshActions(s); if (s.watching) request(s, "PUT", "https://api.github.com/repos/" + repo + "/subscription", "{\"subscribed\":true}", P_WATCHSET); else request(s, "DELETE", "https://api.github.com/repos/" + repo + "/subscription", "", P_WATCHSET); return; }
+      if (it.key == "#fork") { request(s, "POST", "https://api.github.com/repos/" + repo + "/forks", "{}", P_FORK); showToast("جاري عمل Fork..."); return; }
       if (it.key == "#issues") { openIssues(repo); return; }
       if (it.key == "#actions") { openRuns(repo); return; }
       if (it.key == "#up") { back(); return; }
@@ -624,6 +648,7 @@ struct App {
     Screen* s = byUid(kbScreen); if (!s) return;
     switch (kbTarget) {
       case K_QUERY: query = trimS(txt); saveState(); buildHome(); break;
+      case K_NEWREPO: { std::string nm = trimS(txt); if (nm.empty() || nm.find(' ') != std::string::npos || nm.find('/') != std::string::npos) { showToast("الاسم بدون مسافات أو /"); return; } request(st[0], "POST", "https://api.github.com/user/repos", "{\"name\":" + jstr(nm) + ",\"auto_init\":true,\"private\":false}", P_NEWREPO); showToast("جاري الإنشاء..."); break; }
       case K_TOKEN: { std::string t = trimS(txt); if (t.size() < 20) { showToast("التوكن قصير. تأكد منه."); return; } token = t; writeFile(dataDir + "/token.txt", token); buildHome(); get(st[0], "https://api.github.com/user", P_ME); showToast("نتحقق من التوكن..."); break; }
       case K_LINE: if (s->cur < (int)s->src.size() && s->src[s->cur] != txt) { s->src[s->cur] = txt; s->modified = true; } break;
       case K_COMMIT: if (trimS(txt).empty()) { showToast("رسالة الحفظ ما تنفعش فاضية."); return; } saveFile(*s, trimS(txt)); break;
@@ -1051,7 +1076,7 @@ struct App {
     switch (s.k) {
       case S_HOME: hints({{B_CROSS, "فتح"}, {B_SQUARE, "كتابة"}, {B_CIRCLE, "رجوع"}}); break;
       case S_LIST: hints({{B_CROSS, "فتح المستودع"}, {B_L1, "صفحة"}, {B_SQUARE, "تحديث"}, {B_TRI, "الرئيسية"}, {B_CIRCLE, "رجوع"}}); break;
-      case S_DIR: hints({{B_CROSS, "فتح"}, {B_L2, "Issues"}, {B_R1, "PRs"}, {B_R2, "Actions"}, {B_TRI, "README"}, {B_SQUARE, "تحديث"}, {B_CIRCLE, "رجوع"}}); break;
+      case S_DIR: if (!s.path.empty()) hints({{B_CROSS, "فتح"}, {B_R1, "صفحة"}, {B_SQUARE, "تحديث"}, {B_CIRCLE, "رجوع"}}); else hints({{B_CROSS, "فتح"}, {B_L2, "Issues"}, {B_R1, "PRs"}, {B_R2, "Actions"}, {B_TRI, "README"}, {B_SQUARE, "تحديث"}, {B_CIRCLE, "رجوع"}}); break;
       case S_ISSUES: hints({{B_CROSS, "فتح"}, {B_TRI, s.closedFilter ? "المفتوحة" : "المقفولة"}, {B_SQUARE, "تحديث"}, {B_CIRCLE, "رجوع"}}); break;
       case S_RUNS: hints({{B_CROSS, "التفاصيل"}, {B_TRI, "إعادة التشغيل"}, {B_SQUARE, "تحديث"}, {B_CIRCLE, "رجوع"}}); break;
       case S_LOGIN: hints({{B_CIRCLE, "إلغاء"}}); break;
