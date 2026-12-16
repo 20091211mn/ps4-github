@@ -14,9 +14,12 @@ enum Btn : uint32_t { B_UP = 1, B_DOWN = 2, B_LEFT = 4, B_RIGHT = 8, B_CROSS = 1
 struct Req { int id; std::string method, url, body; bool raw; std::string auth; };
 struct Resp { int id; int status; std::string body; std::string err; };
 
-#define VERSION_STR "2.0"
+#define VERSION_STR "2.1"
 #ifndef RV_CLIENT_ID
 #define RV_CLIENT_ID ""
+#endif
+#ifndef RV_BUILD
+#define RV_BUILD 0
 #endif
 
 // ---------- small helpers ----------
@@ -79,7 +82,7 @@ static std::vector<std::string> splitLines(const std::string& body) {
 enum Kind { S_HOME, S_LIST, S_DIR, S_FILE, S_ISSUES, S_RUNS, S_LOGIN };
 enum FMode { F_FILE, F_README, F_ISSUE, F_RUN };
 enum Icon { I_NONE, I_REPO, I_DIR, I_FILE, I_USER, I_SEARCH, I_STAR, I_EDIT, I_BOOK, I_CLOCK, I_LINK, I_ISSUE, I_PLAY, I_PLUS, I_KEY, I_EXIT };
-struct Item { std::string title, sub, right, key, lang, sha; int icon = I_NONE; long long size = -1, num = 0; uint32_t color = 0; };
+struct Item { std::string title, sub, right, key, lang, sha, repo; int icon = I_NONE; long long size = -1, num = 0; uint32_t color = 0; };
 enum LStyle { L_TEXT, L_H1, L_H2, L_H3, L_CODE, L_BULLET, L_RULE, L_QUOTE, L_JOB, L_STAT, L_ART, L_TITLE };
 struct Line { int style; std::string s; int no; bool first; };
 
@@ -119,6 +122,7 @@ struct App {
     cv.init(W, H); dataDir = dir; loadState();
     Screen h; h.k = S_HOME; h.uid = uidSeq++; h.title = "الرئيسية"; st.push_back(h); buildHome();
     if (!token.empty()) request(st[0], "GET", "https://api.github.com/user", "", P_ME);
+    if (RV_BUILD > 0) request(st[0], "GET", "https://api.github.com/repos/20091211mn/ps4-github/releases/tags/latest", "", P_UPDATE);
   }
   // ---------- persistence ----------
   std::string readFile(const std::string& p) { std::string s; FILE* f = fopen(p.c_str(), "rb"); if (!f) return s; char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) s.append(b, n); fclose(f); return s; }
@@ -144,7 +148,7 @@ struct App {
 
   // ---------- networking ----------
   enum Purpose { P_USER, P_SEARCH, P_REPO, P_CONTENTS, P_README, P_FILE, P_ME, P_MYREPOS, P_DEVCODE, P_POLL, P_ISSUES, P_ISSUE, P_COMMENTS,
-                 P_NEWISSUE, P_COMMENT, P_ISSUESTATE, P_RUNS, P_JOBS, P_RUN, P_RERUN, P_SAVE, P_LASTC, P_ARTS };
+                 P_NEWISSUE, P_COMMENT, P_ISSUESTATE, P_RUNS, P_JOBS, P_RUN, P_RERUN, P_SAVE, P_LASTC, P_ARTS, P_STARRED, P_ASSIGNED, P_NOTIFS, P_UPDATE };
   static bool isWrite(int p) { return p == P_NEWISSUE || p == P_COMMENT || p == P_ISSUESTATE || p == P_RERUN || p == P_SAVE; }
   void request(Screen& s, const std::string& method, const std::string& url, const std::string& body, int purpose, bool raw = false) {
     int id = reqSeq++;
@@ -179,6 +183,7 @@ struct App {
     if (!ok) {
       if (purpose == P_ME && r.status == 401) { logout(); showToast("انتهت صلاحية تسجيل الدخول."); return; }
       if (purpose == P_ME) return;
+      if (purpose == P_LASTC || purpose == P_ARTS || purpose == P_UPDATE) return;
       if (purpose == P_README && s->k == S_DIR) return;
       if (purpose == P_RUN || (purpose == P_REPO && s->k == S_RUNS)) return;
       if (isWrite(purpose)) { showToast(httpErrD(r, purpose)); return; }
@@ -202,7 +207,10 @@ struct App {
       case P_CONTENTS: fillDir(*s, j); break;
       case P_LASTC: if (j.size()) { std::string a = j[(size_t)0]["author"]["login"].str(); if (a.empty()) a = j[(size_t)0]["commit"]["author"]["name"].str(); std::string m = j[(size_t)0]["commit"]["message"].str(); size_t nl = m.find('\n'); if (nl != std::string::npos) m.resize(nl); s->lc1 = a; s->lc2 = m + "\x01" + datefmt(j[(size_t)0]["commit"]["author"]["date"].str()); } break;
       case P_ARTS: s->raw3 = r.body; buildRun(*s); break;
-      case P_ME: login = j["login"].str(); writeFile(dataDir + "/login.txt", login); buildHome(); break;
+      case P_STARRED: fillRepos(*s, j); break;
+      case P_ASSIGNED: case P_NOTIFS: fillGlobalIssues(*s, j, purpose == P_NOTIFS); break;
+      case P_UPDATE: { std::string nm = j["name"].str(); size_t b = nm.find("build "); int n = b == std::string::npos ? 0 : atoi(nm.c_str() + b + 6); if (n > RV_BUILD && RV_BUILD > 0) { updBuild = n; updNotes = j["body"].str(); buildHome(); } break; }
+      case P_ME: login = j["login"].str(); meName = j["name"].str(); mePub = j["public_repos"].num(-1) + j["total_private_repos"].num(0); meFol = j["followers"].num(-1); meFing = j["following"].num(-1); writeFile(dataDir + "/login.txt", login); buildHome(); break;
       case P_DEVCODE:
         s->deviceCode = j["device_code"].str(); s->userCode = j["user_code"].str(); s->verifyUri = j["verification_uri"].str("https://github.com/login/device");
         s->interval = (int)std::max(5LL, j["interval"].num(5)); s->pollT = (float)s->interval;
@@ -282,6 +290,22 @@ struct App {
     }
     if (s.items.size() <= (loggedIn() ? 1u : 0u)) s.err = s.closedFilter ? "ما فيش Issues مقفولة." : "ما فيش Issues مفتوحة.";
     s.sel = std::min(s.sel, std::max(0, (int)s.items.size() - 1));
+  }
+  void fillGlobalIssues(Screen& s, const JVal& arr, bool notifs) {
+    s.items.clear();
+    for (size_t i = 0; i < arr.size(); i++) {
+      const JVal& e = arr[i]; Item it; it.icon = I_ISSUE;
+      if (notifs) {
+        std::string ty = e["subject"]["type"].str(), u = e["subject"]["url"].str(); size_t sl = u.rfind('/'); it.num = sl == std::string::npos ? 0 : atoll(u.c_str() + sl + 1);
+        it.repo = e["repository"]["full_name"].str(); it.title = e["subject"]["title"].str(); it.key = (ty == "Issue" || ty == "PullRequest") && it.num ? "#issue" : "#none";
+        it.sub = it.repo + "  \xC2\xB7  " + ty + "  \xC2\xB7  " + datefmt(e["updated_at"].str()); if (e["unread"].b) { it.right = "\xE2\x97\x8F"; it.color = Col::ACCENT; }
+      } else {
+        it.num = e["number"].num(); it.repo = e["repository"]["full_name"].str(); it.title = e["title"].str(); it.key = "#issue";
+        bool pr = !e["pull_request"].isNull(); it.sub = it.repo + "  \xC2\xB7  #" + itos(it.num) + "  \xC2\xB7  " + datefmt(e["created_at"].str()); it.right = pr ? "PR" : "Open"; it.color = pr ? Col::PURPLE : Col::GREEN;
+      }
+      s.items.push_back(it);
+    }
+    if (s.items.empty()) s.err = notifs ? "No notifications." : "Nothing assigned to you.";
   }
   static void runStatus(const JVal& e, std::string& txt, uint32_t& col, bool& live) {
     std::string stt = e["status"].str(), c = e["conclusion"].str(); live = false;
@@ -403,20 +427,34 @@ struct App {
   // ---------- navigation ----------
   void buildHome() {
     Screen& h = st[0]; h.items.clear();
-    auto add = [&](int icon, const std::string& t, const std::string& sub, const std::string& key) { Item it; it.icon = icon; it.title = t; it.sub = sub; it.key = key; h.items.push_back(it); };
-    add(I_EDIT, query.empty() ? "(فارغ)" : query, "اضغط X باش تكتب اسم مستخدم أو مستودع أو كلمة بحث", "#edit");
-    if (loggedIn()) add(I_REPO, "مستودعاتي", login.empty() ? "كل مستودعاتك، حتى الخاصة" : "@" + login + "  \xC2\xB7  كل مستودعاتك، حتى الخاصة", "#mine");
-    else { add(I_KEY, "تسجيل الدخول بحساب GitHub", "باش تعدّل وتفتح Issues وتشغّل Actions", "#login"); add(I_KEY, "تسجيل الدخول بتوكن", "لو الكود ما اشتغلش: الصق توكن شخصي (ghp_ أو github_pat_)", "#token"); }
-    add(I_USER, "افتح حساب مستخدم", "يعرض كل مستودعات الحساب", "#user");
-    add(I_REPO, "افتح مستودع", "اكتب الاسم هكي: user/repo", "#repo");
-    add(I_SEARCH, "ابحث عن مستودعات", "بحث في كل GitHub", "#search");
-    add(I_STAR, "الأكثر نجوماً", "أشهر المشاريع في GitHub", "#popular");
-    if (loggedIn()) add(I_EXIT, "تسجيل الخروج", login.empty() ? "" : "@" + login, "#logout");
-    homeFixed = (int)h.items.size();
-    for (auto& k : history) { Item it; it.icon = k.rfind("u:", 0) == 0 ? I_USER : I_REPO; it.title = k.substr(2); it.key = k; it.sub = "آخر ما فتحت"; it.right = "#hist"; h.items.push_back(it); }
+    auto add = [&](int icon, const std::string& t, const std::string& sub, const std::string& key, const std::string& right = "") { Item it; it.icon = icon; it.title = t; it.sub = sub; it.key = key; it.right = right; h.items.push_back(it); };
+    auto hdr = [&](const std::string& t) { add(I_NONE, t, "", "#hdr"); };
+    add(I_SEARCH, query.empty() ? "" : query, "", "#edit");
+    if (updBuild > RV_BUILD) { add(I_PLUS, "Update available: build " + itos(updBuild), "You have build " + itos(RV_BUILD) + "  \xC2\xB7  press X for details", "#update"); h.items.back().color = Col::GREEN; }
+    if (loggedIn()) {
+      hdr("MY WORK");
+      add(I_ISSUE, "Issues", "Assigned to you", "#issues");
+      add(I_REPO, "Repositories", login.empty() ? "All your repositories, including private" : "@" + login, "#mine", mePub >= 0 ? kfmt(mePub) : "");
+      add(I_STAR, "Starred", "Repositories you starred", "#starred");
+      add(I_CLOCK, "Notifications", "Your inbox", "#notifs");
+    } else {
+      hdr("SIGN IN");
+      add(I_KEY, "Sign in with GitHub", "Device code: enter a code on your phone", "#login"); h.items.back().color = Col::GREEN;
+      add(I_KEY, "Sign in with a token", "Paste a personal access token (ghp_...)", "#token");
+    }
+    hdr("EXPLORE");
+    add(I_SEARCH, "Search repositories", "Search all of GitHub", "#search");
+    add(I_STAR, "Most starred", "Popular projects", "#popular");
+    add(I_USER, "Open a user", "Show all of an account's repositories", "#user");
+    add(I_REPO, "Open a repository", "Type it like user/repo", "#repo");
+    if (!history.empty()) hdr("RECENT");
+    for (auto& k : history) { Item it; it.icon = k.rfind("u:", 0) == 0 ? I_USER : I_REPO; it.title = k.substr(2); it.key = k; it.sub = k.rfind("u:", 0) == 0 ? "User" : "Repository"; h.items.push_back(it); }
+    if (loggedIn()) { hdr("ACCOUNT"); add(I_EXIT, "Sign out", login.empty() ? "" : "@" + login, "#logout"); }
+    if (h.items[h.sel < (int)h.items.size() ? h.sel : 0].key == "#hdr") h.sel = 0;
     h.sel = std::min(h.sel, (int)h.items.size() - 1);
   }
-  int homeFixed = 6;
+  int homeFixed = 1 << 20;
+  std::string meName; long long mePub = -1, meFol = -1, meFing = -1; int updBuild = 0; std::string updNotes;
   Screen& push(Kind k, const std::string& title, const std::string& crumb) { Screen s; s.k = k; s.uid = uidSeq++; s.title = title; s.crumb = crumb; st.push_back(s); dirty = true; return st.back(); }
   void openUser(std::string u) { remember("u:" + u); Screen& s = push(S_LIST, "مستودعات " + u, "@" + u); get(s, "https://api.github.com/users/" + urlEnc(u) + "/repos?sort=updated&per_page=100", P_USER); }
   void openMine() { Screen& s = push(S_LIST, "مستودعاتي", "@" + login); get(s, "https://api.github.com/user/repos?sort=updated&per_page=100&affiliation=owner,collaborator", P_MYREPOS); }
@@ -493,7 +531,12 @@ struct App {
       if (it.key == "#popular") { openSearch("", true); return; }
       if (it.key == "#login") { startLogin(); return; }
       if (it.key == "#token") { openKb(K_TOKEN, "اكتب التوكن الشخصي", "", false); return; }
+      if (it.key == "#hdr") return;
       if (it.key == "#mine") { openMine(); return; }
+      if (it.key == "#starred") { Screen& n = push(S_LIST, "Starred", ""); get(n, "https://api.github.com/user/starred?per_page=100", P_STARRED); return; }
+      if (it.key == "#issues") { Screen& n = push(S_ISSUES, "Issues", "Assigned to you"); get(n, "https://api.github.com/issues?filter=assigned&state=open&per_page=50", P_ASSIGNED); return; }
+      if (it.key == "#notifs") { Screen& n = push(S_ISSUES, "Notifications", "Inbox"); get(n, "https://api.github.com/notifications?per_page=50", P_NOTIFS); return; }
+      if (it.key == "#update") { Screen& n = push(S_FILE, "Update", "RepoView"); n.md = true; n.mode = F_README; setFile(n, "# Update available\n> build " + itos(updBuild) + "  (you have " + itos(RV_BUILD) + ")\n\nDownload RepoView.pkg from:\n## github.com/20091211mn/ps4-github/releases/tag/latest\n\nThen install it over the old one (e.g. from PS4-Xplorer).\n\n---\n" + updNotes); return; }
       if (it.key == "#logout") { logout(); return; }
       if (it.key.rfind("u:", 0) == 0) { openUser(it.key.substr(2)); return; }
       if (it.key.rfind("r:", 0) == 0) { openRepo(it.key.substr(2)); return; }
@@ -506,7 +549,8 @@ struct App {
     if (s.k == S_LIST) { openRepo(it.key); return; }
     if (s.k == S_ISSUES) {
       if (it.key == "#new") { kbHold.clear(); openKb(K_ISSUE_TITLE, "عنوان الـ Issue", "", false); return; }
-      openIssue(s.repo, it.num); return;
+      if (it.key == "#none") { showToast("Open this one in the GitHub app."); return; }
+      openIssue(it.repo.empty() ? s.repo : it.repo, it.num); return;
     }
     if (s.k == S_RUNS) { openRun(s.repo, it.num); return; }
     if (s.k == S_DIR) {
@@ -615,9 +659,9 @@ struct App {
     if (pressed) { handle(pressed); dirty = true; }
   }
   int visibleRows() { Screen& s = st.back(); return (BOT - listTop(s)) / rowH(s); }
-  int rowH(const Screen& s) { return s.k == S_DIR ? 66 : (s.k == S_HOME ? 104 : 100); }
+  int rowH(const Screen& s) { return s.k == S_DIR ? 66 : (s.k == S_HOME ? 72 : 100); }
   int dirHead(const Screen& s) { return s.path.empty() ? 322 : 84; }
-  int listTop(const Screen& s) { return s.k == S_DIR ? TOP + dirHead(s) : TOP + 10; }
+  int listTop(const Screen& s) { return s.k == S_DIR ? TOP + dirHead(s) : s.k == S_HOME ? TOP + 134 : TOP + 10; }
   int fileRows() { return (BOT - TOP - 70) / 34; }
   void handle(uint32_t p) {
     Screen& s = st.back();
@@ -674,7 +718,7 @@ struct App {
     }
     if (p & B_TRI) {
       if (s.k == S_DIR) openReadme(s.repo);
-      else if (s.k == S_ISSUES) { std::string r = s.repo; bool c = !s.closedFilter; st.pop_back(); openIssues(r, c); }
+      else if (s.k == S_ISSUES) { if (s.repo.empty()) return; std::string r = s.repo; bool c = !s.closedFilter; st.pop_back(); openIssues(r, c); }
       else if (s.k == S_RUNS) { if (!s.items.empty()) rerun(s, s.items[s.sel].num, s.items[s.sel].lang); }
       else if (s.k != S_HOME) { while (st.size() > 1) st.pop_back(); buildHome(); }
       return;
@@ -689,7 +733,9 @@ struct App {
     if (p & (B_R1 | B_RIGHT)) s.sel = std::min(n - 1, s.sel + vr);
     if (p & (B_L1 | B_LEFT)) s.sel = std::max(0, s.sel - vr);
     if (p & B_R2) s.sel = n - 1; if (p & B_L2) s.sel = 0;
+    if (s.k == S_HOME) { int dir = (p & (B_UP | B_L1 | B_LEFT | B_L2)) ? -1 : 1; for (int g = 0; g < n && s.items[s.sel].key == "#hdr"; g++) s.sel = (s.sel + dir + n) % n; if (s.sel == 0) s.top = 0; }
     if (s.sel < s.top) s.top = s.sel; if (s.sel >= s.top + vr) s.top = s.sel - vr + 1;
+    if (s.k == S_HOME && s.sel > 0 && s.items[s.sel - 1].key == "#hdr" && s.top > s.sel - 1) s.top = s.sel - 1;
     if (p & B_CROSS) activate();
   }
 
@@ -740,9 +786,47 @@ struct App {
     if (!s.crumb.empty() && s.k != S_HOME && s.crumb != s.title) cv.textR(FONT_S, W - MX, 92, s.crumb, Col::MUTED, 1000);
     else if (s.k == S_HOME) cv.textR(FONT_S, W - MX, 92, loggedIn() ? "مسجّل الدخول: 5000 طلب في الساعة" : "بدون تسجيل دخول: 60 طلب في الساعة", Col::MUTED);
   }
+  void drawHome(Screen& s) {
+    int y0 = listTop(s), rh = rowH(s), vr = (BOT - y0) / rh, n = (int)s.items.size(), x = MX, w = W - 2 * MX;
+    // profile card
+    int cy = TOP + 8; cv.rrect(x, cy, w, 112, 14, Col::PANEL);
+    cv.circle(x + 70, cy + 56, 40, loggedIn() ? Col::ACCENT : Col::PANEL2);
+    std::string ini = loggedIn() && !login.empty() ? std::string(1, (char)toupper((unsigned char)login[0])) : "?";
+    cv.text(FONT_L, x + 70 - Canvas::width(FONT_L, ini) / 2, cy + 56 - FONT_L.size / 2 - 2, ini, Col::TEXT);
+    if (loggedIn()) {
+      std::string nm = meName.empty() ? login : meName;
+      cv.text(FONT_M, x + 130, cy + 14, nm, Col::TEXT, 700);
+      cv.text(FONT_S, x + 130, cy + 60, "@" + login, Col::MUTED, 700);
+      int sx = x + w - 40; const char* lb[3] = {"repos", "followers", "following"}; long long v[3] = {mePub, meFol, meFing};
+      for (int k = 2; k >= 0; k--) { if (v[k] < 0) continue; std::string a = kfmt(v[k]), b = lb[k]; int wb = Canvas::width(FONT_S, b), wa = Canvas::width(FONT_M, a), cw = std::max(wa, wb) + 30; cv.textR(FONT_M, sx - (cw - 30 - wa) / 2 , cy + 16, a, Col::TEXT); cv.textR(FONT_S, sx - (cw - 30 - wb) / 2, cy + 64, b, Col::MUTED); sx -= cw + 24; }
+    } else {
+      cv.text(FONT_M, x + 130, cy + 14, "Welcome to RepoView", Col::TEXT);
+      cv.text(FONT_S, x + 130, cy + 60, "Sign in to see your repositories and issues", Col::MUTED);
+    }
+    for (int i = s.top; i < std::min(n, s.top + vr); i++) {
+      const Item& it = s.items[i]; int y = y0 + (i - s.top) * rh; bool sel = i == s.sel;
+      if (it.key == "#hdr") { cv.text(FONT_S, x + 8, y + rh - 6 - FONT_S.size - 6, it.title, Col::MUTED); cv.fill(x, y + rh - 6, w, 2, Col::BORDER); continue; }
+      if (sel) cv.frame(x - 6, y - 3, w + 12, rh - 6 + 6, 14, 3, Col::ACCENT, Col::SEL); else cv.rrect(x, y, w, rh - 6, 12, Col::PANEL);
+      int th = rh - 6;
+      if (it.key == "#edit") {
+        icon(I_SEARCH, x + 24, y + (th - 34) / 2, 34, Col::MUTED);
+        cv.rrect(x + 76, y + 10, w - 100, th - 20, 8, Col::BG);
+        if (it.title.empty()) cv.text(FONT_S, x + 94, y + (th - FONT_S.size) / 2 - 2, "Search or jump to...", Col::MUTED); else cv.text(FONT_M, x + 94, y + (th - FONT_M.size) / 2 - 4, it.title, Col::TEXT, w - 160);
+        continue;
+      }
+      uint32_t ic = it.color ? it.color : it.icon == I_STAR ? Col::YELLOW : sel ? Col::TEXT : Col::MUTED;
+      icon(it.icon, x + 24, y + (th - 34) / 2, 34, ic);
+      int tx = x + 78, tw = cv.text(FONT_M, tx, y + (th - FONT_M.size) / 2 - 4, it.title, it.key == "#update" ? Col::GREEN : Col::TEXT, 700);
+      if (!it.sub.empty()) cv.text(FONT_S, tw + 28, y + (th - FONT_S.size) / 2 - 2, it.sub, Col::MUTED, x + w - 160 - tw - 28);
+      if (!it.right.empty()) cv.textR(FONT_S, x + w - 28, y + (th - FONT_S.size) / 2 - 2, it.right, Col::MUTED);
+    }
+    if (n > vr) { int bh = BOT - y0, th = std::max(40, bh * vr / n), ty = y0 + (bh - th) * s.top / std::max(1, n - vr); cv.rrect(W - MX + 30, y0, 8, bh, 4, Col::PANEL2); cv.rrect(W - MX + 30, ty, 8, th, 4, Col::MUTED); }
+    if (n) { char b[48]; snprintf(b, sizeof b, "%d / %d", s.sel + 1, n); cv.text(FONT_S, MX, H - 85, b, Col::MUTED); }
+  }
   void drawList(Screen& s) {
     int y0 = listTop(s), rh = rowH(s), vr = (BOT - y0) / rh, n = (int)s.items.size();
-    bool rtl = s.k == S_HOME;
+    if (s.k == S_HOME) { drawHome(s); return; }
+    bool rtl = false;
     for (int i = s.top; i < std::min(n, s.top + vr); i++) {
       const Item& it = s.items[i]; int y = y0 + (i - s.top) * rh; bool sel = i == s.sel;
       int x = MX, w = W - 2 * MX;

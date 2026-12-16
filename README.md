@@ -58,3 +58,7 @@ GitHub يسمح بـ 60 طلب في الساعة بدون حساب. باش تو�
 - `src/host.cpp`: اختبار على الكمبيوتر يطلع لقطات شاشة بدون بلايستيشن.
 - `tools/make-font.py`: يولّد الخط `src/font_gen.h` (DejaVu).
 - طريقة الرسم وتهيئة يد التحكم مأخوذة من مشروع [war](https://github.com/20091211mn/war).
+
+## v2.1
+- صفحة رئيسية بشكل GitHub: بطاقة الحساب (repos / followers / following)، شريط بحث، MY WORK (Issues المسندة لك، Repositories، Starred، Notifications)، EXPLORE، RECENT.
+- فحص التحديثات: يظهر بانر أخضر على الرئيسية إذا فيه build أحدث في Releases.
