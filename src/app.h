@@ -93,7 +93,7 @@ enum LStyle { L_TEXT, L_H1, L_H2, L_H3, L_CODE, L_BULLET, L_RULE, L_QUOTE, L_JOB
 struct Line { int style; std::string s; int no; bool first; };
 
 struct Screen {
-  int uid = 0, tabIdx = -1; Kind k = S_HOME; std::string title, crumb;
+  int uid = 0, tabIdx = -1; float scrollF = -1, selF = -1; Kind k = S_HOME; std::string title, crumb;
   std::vector<Item> items; int sel = 0, top = 0;
   int pending = 0; std::string err;
   std::string repo, path, sha;     // S_DIR / S_FILE
@@ -114,7 +114,7 @@ enum KbTarget { K_QUERY, K_LINE, K_COMMIT, K_COMMENT, K_ISSUE_TITLE, K_ISSUE_BOD
 
 struct App {
   static const int W = 1920, H = 1080, MX = 110, TOP = 170, BOT = 960;
-  Canvas cv; bool dirty = true; float t = 0; bool insecure = false; // set by the platform layer when TLS verification had to be skipped
+  Canvas cv; bool dirty = true; float t = 0, transT = 0, tabX = -1; bool insecure = false; // set by the platform layer when TLS verification had to be skipped
   std::vector<Screen> st; int uidSeq = 1, reqSeq = 1;
   std::deque<Req> out; struct Pend { int id, uid, purpose; }; std::vector<Pend> pend;
   std::string query = "torvalds", dataDir, token, login, clientId, toast; float toastT = 0;
@@ -516,7 +516,7 @@ struct App {
   }
   int homeFixed = 1 << 20;
   std::string meRaw, meName; long long mePub = -1, meFol = -1, meFing = -1; int updBuild = 0; std::string updNotes;
-  Screen& push(Kind k, const std::string& title, const std::string& crumb) { Screen s; s.k = k; s.uid = uidSeq++; s.title = title; s.crumb = crumb; st.push_back(s); dirty = true; return st.back(); }
+  Screen& push(Kind k, const std::string& title, const std::string& crumb) { transT = 1; Screen s; s.k = k; s.uid = uidSeq++; s.title = title; s.crumb = crumb; st.push_back(s); dirty = true; return st.back(); }
   void openUser(std::string u) { remember("u:" + u); Screen& s = push(S_LIST, "مستودعات " + u, "@" + u); get(s, "https://api.github.com/users/" + urlEnc(u) + "/repos?sort=updated&per_page=100", P_USER); }
   void openMine() { Screen& s = push(S_LIST, "مستودعاتي", "@" + login); get(s, "https://api.github.com/user/repos?sort=updated&per_page=100&affiliation=owner,collaborator", P_MYREPOS); }
   void openSearch(std::string q, bool popular) {
@@ -661,7 +661,7 @@ struct App {
   void showToast(const std::string& m) { toast = m; toastT = 3.5f; dirty = true; }
   void back() {
     if (st.size() > 1) {
-      st.pop_back(); Screen& s = st.back(); if (s.k == S_HOME) buildHome();
+      transT = 1; st.pop_back(); Screen& s = st.back(); if (s.k == S_HOME) buildHome();
       if (s.live && (s.k == S_ISSUES || s.k == S_DIR)) { s.live = false; refreshQuiet(s); }
       dirty = true;
     }
@@ -798,6 +798,9 @@ struct App {
   // ---------- input ----------
   void update(uint32_t held, float dt) {
     t += dt;
+    if (transT > 0) { transT -= dt * 6.f; if (transT < 0) transT = 0; dirty = true; }
+    { int tn = tabNow(); if (tn >= 0) { float tg = (float)(MX + tn * 250); if (tabX < 0) tabX = tg; float d = tg - tabX; if (std::fabs(d) > 1.f) { tabX += d * std::min(1.f, dt * 16.f); dirty = true; } else tabX = tg; } }
+    animateRows(st.back(), dt);
     if (toastT > 0) { toastT -= dt; if (toastT <= 0) dirty = true; }
     Screen& top = st.back();
     if (top.pending) dirty = true; // spinner
@@ -959,7 +962,8 @@ struct App {
     int by = H - 100; cv.fill(0, by, W, 100, RGB(1, 4, 9)); cv.fill(0, by, W, 2, Col::BORDER);
     const char* nm[4] = {"Home", "Notifications", "Explore", "Profile"}; int ic[4] = {I_REPO, I_CLOCK, I_SEARCH, I_USER};
     for (int i = 0; i < 4; i++) { int x = MX + i * 250; bool on = i == t; uint32_t c = on ? Col::TEXT : Col::MUTED;
-      icon(ic[i], x, by + 22, 40, on ? Col::ACCENT : c); cv.text(FONT_S, x + 52, by + 34, nm[i], c, 200); if (on) cv.fill(x - 6, by, 200, 4, Col::ACCENT); }
+      icon(ic[i], x, by + 22, 40, on ? Col::ACCENT : c); cv.text(FONT_S, x + 52, by + 34, nm[i], c, 200); }
+    cv.fill((int)tabX - 6, by, 200, 4, Col::ACCENT);
   }
   void switchTab(int i) {
     if ((i == 1) && !loggedIn()) { showToast("الإشعارات تحتاج تسجيل دخول."); return; }
@@ -969,8 +973,22 @@ struct App {
     else openSettings();
     st.back().tabIdx = i; st.back().crumb = i == 3 ? (loggedIn() ? "@" + login : "RepoView") : st.back().crumb;
   }
-  void drawHome(Screen& s) {
-    int y0 = listTop(s), rh = rowH(s), vr = (BOT - y0) / rh, n = (int)s.items.size(), x = MX, w = W - 2 * MX;
+  float scrollPos(const Screen& s) const { return s.scrollF < -0.5f ? (float)s.top : s.scrollF; }
+  float selPos(const Screen& s) const { return s.selF < -0.5f ? (float)s.sel : s.selF; }
+  void animateRows(Screen& s, float dt) {
+    if (s.k == S_FILE || s.k == S_LOGIN) return;
+    if (s.scrollF < -0.5f) { s.scrollF = (float)s.top; s.selF = (float)s.sel; return; }
+    float k = std::min(1.f, dt * 16.f), a = (float)s.top - s.scrollF, b = (float)s.sel - s.selF;
+    if (std::fabs(a) > 0.003f) { s.scrollF += a * k; dirty = true; } else s.scrollF = (float)s.top;
+    if (std::fabs(b) > 0.003f) { s.selF += b * k; dirty = true; } else s.selF = (float)s.sel;
+  }
+  void hiRow(const Screen& s, int y0, int rh, float sf) {
+    if (s.items.empty()) return; int y = y0 + (int)((selPos(s) - sf) * rh);
+    if (y + rh < y0 || y > BOT) return; cv.frame(MX - 6, y - 3, W - 2 * MX + 12, rh, 14, 3, Col::ACCENT, Col::SEL);
+  }
+  void drawCounter(const Screen& s) { if (!s.items.empty() && s.k != S_FILE && s.k != S_LOGIN && tabNow() < 0) { char b[48]; snprintf(b, sizeof b, "%d / %d", s.sel + 1, (int)s.items.size()); cv.text(FONT_S, MX, H - 85, b, Col::MUTED); } }
+  void drawHomeCard(Screen& s) {
+    int x = MX, w = W - 2 * MX;
     // profile card
     int cy = TOP + 8; cv.rrect(x, cy, w, 112, 14, Col::PANEL);
     cv.circle(x + 70, cy + 56, 40, loggedIn() ? Col::ACCENT : Col::PANEL2);
@@ -986,10 +1004,16 @@ struct App {
       cv.text(FONT_M, x + 130, cy + 14, "Welcome to RepoView", Col::TEXT);
       cv.text(FONT_S, x + 130, cy + 60, "Sign in to see your repositories and issues", Col::MUTED);
     }
-    for (int i = s.top; i < std::min(n, s.top + vr); i++) {
-      const Item& it = s.items[i]; int y = y0 + (i - s.top) * rh; bool sel = i == s.sel;
-      if (it.key == "#hdr") { cv.text(FONT_S, x + 8, y + rh - 6 - FONT_S.size - 6, it.title, Col::MUTED); cv.fill(x, y + rh - 6, w, 2, Col::BORDER); continue; }
-      if (sel) cv.frame(x - 6, y - 3, w + 12, rh - 6 + 6, 14, 3, Col::ACCENT, Col::SEL); else cv.rrect(x, y, w, rh - 6, 12, Col::PANEL);
+  }
+  void drawHome(Screen& s) {
+    int y0 = listTop(s), rh = rowH(s), vr = (BOT - y0) / rh, n = (int)s.items.size(), x = MX, w = W - 2 * MX;
+    float sf = scrollPos(s); int i0 = std::max(0, (int)std::floor(sf)), i1 = std::min(n, i0 + vr + 3);
+    for (int pass = 0; pass < 3; pass++) {
+    if (pass == 1) { hiRow(s, y0, rh, sf); continue; }
+    for (int i = i0; i < i1; i++) {
+      const Item& it = s.items[i]; int y = y0 + (int)((i - sf) * rh); bool sel = std::fabs(i - selPos(s)) < 0.5f;
+      if (it.key == "#hdr") { if (pass == 2) { cv.text(FONT_S, x + 8, y + rh - 6 - FONT_S.size - 6, it.title, Col::MUTED); cv.fill(x, y + rh - 6, w, 2, Col::BORDER); } continue; }
+      if (pass == 0) { cv.rrect(x, y, w, rh - 6, 12, Col::PANEL); continue; }
       int th = rh - 6;
       if (it.key == "#edit") {
         icon(I_SEARCH, x + 24, y + (th - 34) / 2, 34, Col::MUTED);
@@ -1003,18 +1027,20 @@ struct App {
       if (!it.sub.empty()) cv.text(FONT_S, tw + 28, y + (th - FONT_S.size) / 2 - 2, it.sub, Col::MUTED, x + w - 160 - tw - 28);
       if (!it.right.empty()) cv.textR(FONT_S, x + w - 28, y + (th - FONT_S.size) / 2 - 2, it.right, Col::MUTED);
     }
+    }
     if (n > vr) { int bh = BOT - y0, th = std::max(40, bh * vr / n), ty = y0 + (bh - th) * s.top / std::max(1, n - vr); cv.rrect(W - MX + 30, y0, 8, bh, 4, Col::PANEL2); cv.rrect(W - MX + 30, ty, 8, th, 4, Col::MUTED); }
-    if (n) { char b[48]; snprintf(b, sizeof b, "%d / %d", s.sel + 1, n); cv.text(FONT_S, MX, H - 85, b, Col::MUTED); }
   }
   void drawList(Screen& s) {
     int y0 = listTop(s), rh = rowH(s), vr = (BOT - y0) / rh, n = (int)s.items.size();
     if (s.k == S_HOME) { drawHome(s); return; }
     bool rtl = false;
-    for (int i = s.top; i < std::min(n, s.top + vr); i++) {
-      const Item& it = s.items[i]; int y = y0 + (i - s.top) * rh; bool sel = i == s.sel;
+    float sf = scrollPos(s); int i0 = std::max(0, (int)std::floor(sf)), i1 = std::min(n, i0 + vr + 3);
+    for (int pass = 0; pass < 3; pass++) {
+    if (pass == 1) { hiRow(s, y0, rh, sf); continue; }
+    for (int i = i0; i < i1; i++) {
+      const Item& it = s.items[i]; int y = y0 + (int)((i - sf) * rh); bool sel = std::fabs(i - selPos(s)) < 0.5f;
       int x = MX, w = W - 2 * MX;
-      if (sel) { cv.frame(x - 6, y - 3, w + 12, rh - 6 + 6, 14, 3, Col::ACCENT, Col::SEL); }
-      else cv.rrect(x, y, w, rh - 6, 12, (s.k == S_HOME && it.right == "#hist") ? Col::BG : Col::PANEL);
+      if (pass == 0) { cv.rrect(x, y, w, rh - 6, 12, Col::PANEL); continue; }
       uint32_t ic = it.icon == I_DIR ? RGB(84, 174, 255) : it.icon == I_STAR ? Col::YELLOW : it.icon == I_KEY ? Col::GREEN : it.icon == I_PLUS ? Col::GREEN : (it.icon == I_ISSUE || it.icon == I_PLAY) && it.color ? it.color : sel ? Col::TEXT : Col::MUTED;
       int isz = rh >= 90 ? 44 : 34, iy = y + (rh - 6 - isz) / 2;
       if (rtl) {
@@ -1055,9 +1081,9 @@ struct App {
         }
       }
     }
+    }
     if (s.k == S_HOME && (int)s.items.size() > homeFixed && s.top <= homeFixed && s.top + vr > homeFixed) { int y = y0 + (homeFixed - s.top) * rh - 4; cv.fill(MX, y - 2, W - 2 * MX, 2, Col::BORDER); }
     if (n > vr) { int bh = BOT - y0, th = std::max(40, bh * vr / n), ty = y0 + (bh - th) * s.top / std::max(1, n - vr); cv.rrect(W - MX + 30, y0, 8, bh, 4, Col::PANEL2); cv.rrect(W - MX + 30, ty, 8, th, 4, Col::MUTED); }
-    if (n) { char b[48]; snprintf(b, sizeof b, "%d / %d", s.sel + 1, n); cv.text(FONT_S, MX, H - 85, b, Col::MUTED); }
   }
   void pill(int x, int y, const std::string& label, const std::string& val, uint32_t vc = Col::TEXT) {
     int w = Canvas::width(FONT_S, label) + Canvas::width(FONT_S, val) + 70;
@@ -1222,9 +1248,9 @@ struct App {
   void render() {
     dirty = false; cv.clear(Col::BG);
     if (kb) { drawKeyboard(); if (toastT > 0) drawToast(); return; }
-    Screen& s = st.back(); header(s);
-    if (s.k == S_DIR) drawRepoHeader(s);
-    if (s.k == S_LOGIN) drawLogin(s); else if (s.k == S_FILE) drawFile(s); else drawList(s);
+    Screen& s = st.back();
+    if (s.k == S_LOGIN) { header(s); drawLogin(s); } else if (s.k == S_FILE) { header(s); drawFile(s); }
+    else { drawList(s); cv.fill(0, 0, W, listTop(s), Col::BG); cv.fill(0, BOT, W, H - BOT, Col::BG); header(s); if (s.k == S_DIR) drawRepoHeader(s); if (s.k == S_HOME) drawHomeCard(s); drawCounter(s); }
     bool empty = s.k == S_FILE ? s.lines.empty() && !s.editing : s.k == S_LOGIN ? s.userCode.empty() : s.items.empty();
     if (s.pending && empty && s.k != S_LOGIN && s.k != S_FILE && s.k != S_DIR) { for (int i = 0; i < 6; i++) { int y = listTop(s) + i * 100; float a = 0.5f + 0.5f * std::sin(t * 4.f - i * 0.6f); uint32_t c = Canvas::mix(Col::PANEL, Col::PANEL2, a); cv.rrect(MX, y, W - 2 * MX, 90, 12, Col::PANEL); cv.rrect(MX + 30, y + 20, 340 + (i % 3) * 120, 22, 8, c); cv.rrect(MX + 30, y + 56, 560 + (i % 2) * 220, 16, 8, c); } dirty = true; }
     else if (s.pending && empty) { spinner(W / 2, 560, 40); cv.textC(FONT_M, W / 2, 630, "جاري التحميل...", Col::MUTED); }
@@ -1232,6 +1258,7 @@ struct App {
     if (!s.err.empty()) { int bw = std::min(W - 2 * MX, Canvas::width(FONT_M, s.err) + 80); cv.rrect((W - bw) / 2, 520, bw, 100, 16, RGB(73, 27, 30)); cv.textC(FONT_M, W / 2, 550, s.err, RGB(255, 180, 175)); }
     if (toastT > 0) drawToast();
     tabBar();
+    if (transT > 0) cv.dim(transT * 0.7f, Col::BG);
     if (tabNow() > 0) { hints({{B_CROSS, "Open"}, {B_R1, "Tabs"}, {B_SQUARE, "Refresh"}}); if (toastT > 0) drawToast(); return; }
     switch (s.k) {
       case S_HOME: hints({{B_CROSS, "Open"}, {B_SQUARE, "Type"}, {B_R1, "Tabs"}}); break;

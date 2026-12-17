@@ -37,6 +37,10 @@ struct Canvas {
     int x0 = std::max(0, x), y0 = std::max(0, y), x1 = std::min(W, x + w), y1 = std::min(H, y + h);
     for (int j = y0; j < y1; j++) std::fill(&px[(size_t)j * W + x0], &px[(size_t)j * W + x0] + std::max(0, x1 - x0), c);
   }
+  void dim(float a, uint32_t c) {
+    int A = (int)(a * 256); if (A <= 0) return; if (A > 256) A = 256; int B = 256 - A, cr = (c >> 16) & 255, cg = (c >> 8) & 255, cb = c & 255;
+    for (auto& p : px) { int r = (((p >> 16) & 255) * B + cr * A) >> 8, g = (((p >> 8) & 255) * B + cg * A) >> 8, b = ((p & 255) * B + cb * A) >> 8; p = 0xFF000000u | (r << 16) | (g << 8) | b; }
+  }
   static uint32_t mix(uint32_t o, uint32_t c, float a) {
     auto m = [&](int sh) { int A = (o >> sh) & 255, B = (c >> sh) & 255; return (uint32_t)(A + (B - A) * a + 0.5f) << sh; };
     return 0xFF000000u | m(16) | m(8) | m(0);
