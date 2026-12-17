@@ -74,3 +74,9 @@ GitHub يسمح بـ 60 طلب في الساعة بدون حساب. باش تو�
 
 ## Settings
 من الرئيسية (ACCOUNT > Settings) بنفس ترتيب إعدادات GitHub: Public profile (تعديل الاسم والنبذة والشركة والموقع والرابط)، Account، Appearance، Notifications (Inbox + Mark all as read)، Billing and plans، Emails، Password and authentication، SSH and GPG keys، Organizations، Repositories، Developer settings (تغيير/حذف التوكن)، About، Sign out. أشياء مثل تغيير كلمة السر والدفع وإضافة المفاتيح تتم من github.com.
+
+## v3 UI
+- هيدر داكن بنمط GitHub (زر رجوع، عنوان ومسار، صورة الحساب) وشريط تبويبات سفلي: Home / Notifications / Explore / Profile. تبدّل بينها بـ L1 و R1.
+- قائمة المستودعات بثلاثة أسطر (الاسم، الوصف، اللغة والنجوم وآخر تحديث).
+- وقت نسبي مثل GitHub (3 days ago) في كل القوائم.
+- هياكل تحميل (skeleton) بدل الدائرة.
