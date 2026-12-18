@@ -63,11 +63,11 @@ put('POST https://github.com/login/device/code', J({"device_code": "dev123", "us
 put('POST https://github.com/login/oauth/access_token', J({"error": "authorization_pending"}))
 put('POST https://github.com/login/oauth/access_token', J({"access_token": "gho_testtoken", "token_type": "bearer", "scope": "repo,workflow"}))
 u=lambda l: {"login": l}
-issues=[{"number": 7, "title": "الطائرة تختفي لما تدخل الخريطة 9", "state": "open", "user": u("ahmed-ly"), "created_at": "2026-12-10T19:20:00Z", "comments": 2, "pull_request": None},
+issues=[{"number": 7, "title": "الطائرة تختفي لما تدخل الخريطة 9", "state": "open", "user": u("ahmed-ly"), "created_at": "2026-12-10T19:20:00Z", "comments": 2, "pull_request": None, "labels": [{"name": "bug", "color": "d73a4a"}, {"name": "help wanted", "color": "008672"}]},
         {"number": 6, "title": "Add PS4 rumble when hit", "state": "open", "user": u(me), "created_at": "2026-12-08T10:02:00Z", "comments": 0},
         {"number": 5, "title": "PR: fix minimap", "state": "open", "user": u("x"), "created_at": "2026-12-01T10:02:00Z", "comments": 0, "pull_request": {"url": "x"}}]
 put('https://api.github.com/repos/%s/issues?state=open&per_page=50' % repo, J(issues))
-put('https://api.github.com/repos/%s/issues?state=closed&per_page=50' % repo, J([{"number": 3, "title": "Crash on start (fixed)", "state": "closed", "user": u(me), "created_at": "2026-11-20T08:00:00Z", "comments": 1}]))
+put('https://api.github.com/repos/%s/issues?state=closed&per_page=50' % repo, J([{"number": 3, "title": "Crash on start (fixed)", "state": "closed", "user": u(me), "created_at": "2026-11-20T08:00:00Z", "closed_at": "2026-11-21T08:00:00Z", "comments": 1, "labels": [{"name": "enhancement", "color": "a2eeef"}]}]))
 iss={"number": 7, "title": "الطائرة تختفي لما تدخل الخريطة 9", "state": "open", "user": u("ahmed-ly"), "created_at": "2026-12-10T19:20:00Z",
      "body": "لما ندخل الخريطة رقم 9 الطائرة تختفي بعد 3 ثواني.\n\n- الجهاز: PS4 Slim\n- النسخة: 1.42\n\n```\nERR plane_id=3 out of bounds\n```"}
 put('https://api.github.com/repos/%s/issues/7' % repo, J(iss))
@@ -104,5 +104,7 @@ put('https://api.github.com/repos/%s/commits?per_page=50' % repo, json.dumps([{"
 put('https://api.github.com/repos/%s/commits/a1b2c3d4e5f6a7b8' % repo, json.dumps({"sha": "a1b2c3d4e5f6a7b8", "author": {"login": "20091211mn"}, "commit": {"message": "Android: declare Bluetooth permissions\n\nbody", "author": {"name": "x", "date": "2026-12-15T13:20:11Z"}}, "stats": {"additions": 2, "deletions": 1}, "files": [{"filename": "app/AndroidManifest.xml", "status": "modified", "additions": 2, "deletions": 1, "patch": "@@ -1,3 +1,4 @@\n <manifest>\n-old line\n+new line\n+another"}]}))
 put('https://api.github.com/search/code?per_page=30&q=spawn+repo:%s' % repo, json.dumps({"items": [{"name": "spawn.gd", "path": "godot/spawn.gd", "sha": "abc123"}]}))
 put('https://api.github.com/repos/%s/zipball/main' % repo, 'PK\x03\x04fakezip')
+put('https://api.github.com/repos/%s/releases?per_page=30' % repo, J([{"name": "War v1.2", "tag_name": "v1.2", "published_at": "2026-12-12T10:00:00Z", "prerelease": False, "draft": False, "author": u(me), "body": "## What's new\n- PS4 rumble\n- Fixed map 9 crash", "assets": [{"name": "war.pkg", "size": 52428800, "download_count": 14}]}, {"name": "", "tag_name": "v1.1-beta", "published_at": "2026-11-20T10:00:00Z", "prerelease": True, "draft": False, "author": u(me), "body": "Beta build.", "assets": []}]))
 open(os.path.join(out, 'index.txt'), 'w').write('\n'.join(idx) + '\n')
 print(len(idx), 'fixtures')
+
