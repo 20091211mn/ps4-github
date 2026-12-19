@@ -41,6 +41,23 @@ static bool fetchSh(const char* n, unsigned char*& p, uint64_t& l) {
   for (NikShader* e = scePrecompiledShaderEntries; e->ident; ++e) if (!strcmp(n, e->ident)) { p = e->code; l = e->len; return true; }
   return false;
 }
+// ---- optional automatic PKG install through the system AppInstUtil library (loaded at runtime; any failure just returns an error code) ----
+typedef int (*FnInit)(void); typedef int (*FnInst)(const char*, void*); typedef int (*FnProg)(const char*, uint32_t*);
+static FnInst pInst = NULL; static FnProg pProg = NULL;
+static int instLoad() {
+  if (pInst) return 0;
+  int mret = 0; const char* rw = sceKernelGetFsSandboxRandomWord(); std::string a = std::string("/") + (rw ? rw : "") + "/common/lib/libSceAppInstUtil.sprx";
+  int h = (int)sceKernelLoadStartModule(a.c_str(), 0, NULL, 0, NULL, &mret);
+  if (h < 0) h = (int)sceKernelLoadStartModule("/system/common/lib/libSceAppInstUtil.sprx", 0, NULL, 0, NULL, &mret);
+  if (h < 0) { rlog("appinst load fail 0x%x", (unsigned)h); return h; }
+  void *fi = NULL, *fp = NULL, *fg = NULL;
+  int r1 = sceKernelDlsym(h, "sceAppInstUtilInitialize", &fi), r2 = sceKernelDlsym(h, "sceAppInstUtilAppInstallPkg", &fp), r3 = sceKernelDlsym(h, "sceAppInstUtilGetInstallProgress", &fg);
+  if (r1 < 0 || r2 < 0 || !fi || !fp) { rlog("appinst dlsym fail 0x%x 0x%x", (unsigned)r1, (unsigned)r2); return r1 < 0 ? r1 : r2 < 0 ? r2 : -1; }
+  int ir = ((FnInit)fi)(); rlog("appinst init -> 0x%x", (unsigned)ir);
+  pInst = (FnInst)fp; pProg = r3 < 0 ? NULL : (FnProg)fg; return 0;
+}
+static int hookInstall(const char* path) { int rc = instLoad(); if (rc < 0) return rc; rc = pInst(path, NULL); rlog("appinst install %s -> 0x%x", path, (unsigned)rc); return rc; }
+static int hookProgress(const char* cid) { if (!pProg) return -1; uint32_t pr = 0; int rc = pProg(cid, &pr); return rc < 0 ? -1 : (int)pr; }
 static bool glInit() {
   int mret = 0; const char* rw = sceKernelGetFsSandboxRandomWord(); std::string pre = std::string("/") + (rw ? rw : "") + "/common/lib/";
   if ((int)sceKernelLoadStartModule((pre + "libScePigletv2VSH.sprx").c_str(), 0, NULL, 0, NULL, &mret) < 0) { rlog("piglet load fail"); return false; }
@@ -153,11 +170,13 @@ static Resp doReq(const Req& r, int mode) {
     if (ret < 0) { snprintf(eb, sizeof eb, "0x%08X", ret); out.err = eb; int se = 0; unsigned sd = 0; int gr = ((int (*)(int, int*, unsigned int*))sceHttpsGetSslError)(req, &se, &sd); rlog("ssl error ret 0x%x err 0x%x detail 0x%x", (unsigned)gr, (unsigned)se, sd); goto done; }
     int32_t st = 0; sceHttpGetStatusCode(req, &st); out.status = st;
     static char buf[64 * 1024];
+    bool isDl = r.url.find("/releases/assets/") != std::string::npos;
+    if (isDl) { g_dlDone = 0; g_dlTotal = 0; int cr = 0; size_t cl = 0; if (sceHttpGetResponseContentLength(req, &cr, &cl) == 0 && cr == 0) g_dlTotal = (long long)cl; }
     for (;;) {
       int n = sceHttpReadData(req, buf, sizeof buf);
       if (n < 0) { snprintf(eb, sizeof eb, "0x%08X", n); out.err = eb; break; }
       if (n == 0) break;
-      out.body.append(buf, n);
+      out.body.append(buf, n); if (isDl) g_dlDone = (long long)out.body.size();
       if (out.body.size() > ((r.url.find("zipball") != std::string::npos || r.url.find("/releases/assets/") != std::string::npos) ? 40u : 4u) * 1024 * 1024) break;
     }
   }
@@ -207,7 +226,7 @@ int main(int, char**) {
     int pi = scePadInit(); padH = scePadOpen(uid, 0, 0, NULL); rlog("padinit 0x%x open %d", (unsigned)pi, padH);
   }
   if (!glInit()) { rlog("glInit FAILED"); for (;;) sceKernelUsleep(100000); }
-  static App app; app.init(DATA_DIR);
+  static App app; g_hooks.install = hookInstall; g_hooks.progress = hookProgress; app.init(DATA_DIR);
   pthread_t nt; pthread_create(&nt, NULL, netThread, NULL);
 
   uint64_t last = sceKernelGetProcessTime();

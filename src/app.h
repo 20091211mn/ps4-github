@@ -13,6 +13,10 @@ enum Btn : uint32_t { B_UP = 1, B_DOWN = 2, B_LEFT = 4, B_RIGHT = 8, B_CROSS = 1
 
 // raw: ask GitHub for raw file text. auth: "Bearer ..." or empty. Requests to github.com/login are JSON in/out.
 struct Req { int id; std::string method, url, body; bool raw; std::string auth; };
+// progress of the current update download (written by the network thread) and platform hooks for installing a PKG
+inline volatile long long g_dlDone = 0, g_dlTotal = 0;
+struct Hooks { int (*install)(const char* path) = nullptr; int (*progress)(const char* contentId) = nullptr; };
+inline Hooks g_hooks;
 struct Resp { int id; int status; std::string body; std::string err; };
 
 #define VERSION_STR "2.1"
@@ -207,7 +211,9 @@ struct App {
       mkdir("/data/pkg", 0777); std::string fn = "/data/pkg/RepoView.pkg";
       { FILE* f = fopen(fn.c_str(), "wb"); if (!f) fn = dataDir + "/RepoView.pkg"; else fclose(f); }
       writeFile(fn, r.body); updState = 3;
-      updMsg = "Saved " + sizefmt((long long)r.body.size()) + " to:\n" + fn + "\n\nInstall it with your Package Installer, then reopen RepoView."; dirty = true; return;
+      updFile = fn; updMsg = "Saved " + sizefmt((long long)r.body.size()) + " to:\n" + fn + "\n\nInstall it with your Package Installer, then reopen RepoView.";
+      if (g_hooks.install) { int rc = g_hooks.install(fn.c_str()); if (rc == 0) { updState = 4; updPct = 0; updPoll = 0; } else { char eb[16]; snprintf(eb, sizeof eb, "0x%08X", (unsigned)rc); updMsg += std::string("\n\nAutomatic install was refused by the system (") + eb + ")."; } }
+      dirty = true; return;
     }
     if (purpose == P_ZIP) { if (r.body.size() >= 39u * 1024 * 1024) { showToast("الـ ZIP أكبر من 40 ميغا، ما نقدرش نحمله."); return; } std::string fn = dataDir + "/" + s->zipName; writeFile(fn, r.body); showToast("تم الحفظ: " + fn + " (" + sizefmt((long long)r.body.size()) + ")"); return; }
     if (purpose == P_MARKREAD) { showToast("تم تعليم كل الإشعارات كمقروءة."); return; }
@@ -541,7 +547,7 @@ struct App {
     h.sel = std::min(h.sel, (int)h.items.size() - 1);
   }
   int homeFixed = 1 << 20;
-  std::string meRaw, meName; long long mePub = -1, meFol = -1, meFing = -1; int updBuild = 0; std::string updNotes, updMsg; long long updAsset = 0; int updState = 0; bool updShown = false;
+  std::string meRaw, meName; long long mePub = -1, meFol = -1, meFing = -1; int updBuild = 0; std::string updNotes, updMsg; long long updAsset = 0; int updState = 0, updPct = 0; float updPoll = 0; bool updShown = false; std::string updFile;
   Screen& push(Kind k, const std::string& title, const std::string& crumb) { transT = 1; Screen s; s.k = k; s.uid = uidSeq++; s.title = title; s.crumb = crumb; st.push_back(s); dirty = true; return st.back(); }
   void openUser(std::string u) { remember("u:" + u); Screen& s = push(S_LIST, "مستودعات " + u, "@" + u); get(s, "https://api.github.com/users/" + urlEnc(u) + "/repos?sort=updated&per_page=100", P_USER); }
   void openMine() { Screen& s = push(S_LIST, "مستودعاتي", "@" + login); get(s, "https://api.github.com/user/repos?sort=updated&per_page=100&affiliation=owner,collaborator", P_MYREPOS); }
@@ -825,7 +831,8 @@ struct App {
 
   // ---------- input ----------
   void update(uint32_t held, float dt) {
-    if (updState == 2) dirty = true;
+    if (updState == 2 || updState == 4) dirty = true;
+    if (updState == 4) { updPoll -= dt; if (updPoll <= 0) { updPoll = 0.5f; int pc = g_hooks.progress ? g_hooks.progress("IV0000-RPVW00001_00-REPOVIEWPS400000") : -1; if (pc >= 0) { updPct = pc > 100 ? 100 : pc; if (updPct >= 100) { updState = 3; updMsg = "Installed. Close RepoView and open it again to use the new version."; } } } }
     t += dt;
     if (transT > 0) { transT -= dt * 6.f; if (transT < 0) transT = 0; dirty = true; }
     { int tn = tabNow(); if (tn >= 0) { float tg = (float)(MX + tn * 250); if (tabX < 0) tabX = tg; float d = tg - tabX; if (std::fabs(d) > 1.f) { tabX += d * std::min(1.f, dt * 16.f); dirty = true; } else tabX = tg; } }
@@ -1305,15 +1312,23 @@ struct App {
     cv.dim(0.65f, 0x000000);
     int pw = 1060, ph = 440, px = (W - pw) / 2, py = (H - ph) / 2 - 20;
     cv.rrect(px, py, pw, ph, 18, Col::PANEL); cv.frame(px, py, pw, ph, 18, 2, Col::BORDER, false);
-    cv.text(FONT_L, px + 50, py + 36, updState == 1 ? "Update available" : updState == 2 ? "Downloading update" : "Update", Col::TEXT);
+    cv.text(FONT_L, px + 50, py + 36, updState == 1 ? "Update available" : updState == 2 ? "Downloading update" : updState == 4 ? "Installing update" : "Update", Col::TEXT);
     if (updState == 1) {
       cv.text(FONT_M, px + 50, py + 120, "RepoView build " + itos(updBuild) + " is ready (you have " + itos(RV_BUILD) + ").", Col::TEXT, pw - 100);
       { size_t q = 0; int ly = py + 170, n = 0; while (q < updNotes.size() && n < 2) { size_t e = updNotes.find('\n', q); if (e == std::string::npos) e = updNotes.size(); std::string ln = updNotes.substr(q, e - q); if (!ln.empty() && ln != "\r") { cv.text(FONT_S, px + 50, ly, ln, Col::MUTED, pw - 100); ly += 40; n++; } q = e + 1; } }
-      cv.text(FONT_S, px + 50, py + ph - 175, "Download it now and save it to /data/pkg?", Col::TEXT, pw - 100);
+      cv.text(FONT_S, px + 50, py + ph - 175, "Download and install it now?", Col::TEXT, pw - 100);
       cv.rrect(px + 50, py + ph - 130, 440, 84, 12, Col::ACCENT); cv.textC(FONT_M, px + 270, py + ph - 112, "X   Update now", Col::TEXT);
       cv.rrect(px + 520, py + ph - 130, 440, 84, 12, Col::BORDER); cv.textC(FONT_M, px + 740, py + ph - 112, "O   Later", Col::TEXT);
     } else if (updState == 2) {
-      spinner(W / 2, py + 220, 40); cv.textC(FONT_S, W / 2, py + 300, "Please wait, do not close the app...", Col::MUTED);
+      long long dn = g_dlDone, tt = g_dlTotal; if (tt <= 0) tt = 0;
+      float fr = tt > 0 ? std::min(1.f, (float)dn / (float)tt) : 0.f; int bx = px + 50, bw = pw - 100, by = py + 190;
+      cv.rrect(bx, by, bw, 28, 14, Col::PANEL2); if (fr > 0) cv.rrect(bx, by, std::max(28, (int)(bw * fr)), 28, 14, Col::ACCENT);
+      cv.textC(FONT_M, W / 2, by + 60, tt > 0 ? itos((int)(fr * 100)) + "%   " + sizefmt(dn) + " / " + sizefmt(tt) : sizefmt(dn), Col::TEXT);
+      cv.textC(FONT_S, W / 2, py + 320, "Downloading, do not close the app...", Col::MUTED);
+    } else if (updState == 4) {
+      int bx = px + 50, bw = pw - 100, by = py + 190; cv.rrect(bx, by, bw, 28, 14, Col::PANEL2); cv.rrect(bx, by, std::max(28, bw * updPct / 100), 28, 14, Col::ACCENT);
+      cv.textC(FONT_M, W / 2, by + 60, "Installing  " + itos(updPct) + "%", Col::TEXT);
+      cv.textC(FONT_S, W / 2, py + 320, "The system is installing the update...", Col::MUTED);
     } else {
       { size_t q = 0; int ly = py + 110; while (q <= updMsg.size() && ly < py + ph - 140) { size_t e = updMsg.find('\n', q); if (e == std::string::npos) e = updMsg.size(); cv.text(FONT_S, px + 50, ly, updMsg.substr(q, e - q), Col::TEXT, pw - 100); ly += 44; q = e + 1; } }
       cv.rrect(px + 50, py + ph - 130, 440, 84, 12, Col::ACCENT); cv.textC(FONT_M, px + 270, py + ph - 112, "X   OK", Col::TEXT);

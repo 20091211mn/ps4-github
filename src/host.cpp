@@ -37,7 +37,12 @@ int main(int argc, char** argv) {
   std::istringstream is(ix); std::string line;
   while (std::getline(is, line)) { size_t t = line.find('\t'); if (t != std::string::npos) idx[line.substr(0, t)].push_back(line.substr(t + 1)); }
   std::string data = outDir + "/data"; mkdir(data.c_str(), 0755);
+  static int hpct = 0;
+  g_hooks.install = [](const char*) { return 0; };
+  g_hooks.progress = [](const char*) { static int pc = 0; pc += 20; return pc; };
   static App a; a.init(data);
+  if (getenv("RV_FORCE_DL")) { g_dlTotal = 8000000; g_dlDone = 3200000; a.updState = 2; a.updAsset = 1; }
+  (void)hpct;
   std::map<std::string, uint32_t> B = {{"U", B_UP}, {"D", B_DOWN}, {"L", B_LEFT}, {"R", B_RIGHT}, {"X", B_CROSS}, {"O", B_CIRCLE}, {"T", B_TRI}, {"S", B_SQUARE}, {"L1", B_L1}, {"R1", B_R1}, {"L2", B_L2}, {"R2", B_R2}, {"OPT", B_OPTIONS}};
   std::istringstream sc(argv[3]); std::string tok; bool hold = false;
   while (sc >> tok) {
