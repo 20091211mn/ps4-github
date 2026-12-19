@@ -5,6 +5,7 @@
 #include <deque>
 #include <cstdio>
 #include <cmath>
+#include <sys/stat.h>
 #include "gfx.h"
 #include "json.h"
 
@@ -154,12 +155,12 @@ struct App {
 
   // ---------- networking ----------
   enum Purpose { P_USER, P_SEARCH, P_REPO, P_CONTENTS, P_README, P_FILE, P_ME, P_MYREPOS, P_DEVCODE, P_POLL, P_ISSUES, P_ISSUE, P_COMMENTS,
-                 P_NEWISSUE, P_COMMENT, P_ISSUESTATE, P_RUNS, P_JOBS, P_RUN, P_RERUN, P_SAVE, P_LASTC, P_ARTS, P_SETLIST, P_INFO1, P_INFO2, P_PROFSAVE, P_MARKREAD, P_BRANCHES, P_COMMITS, P_COMMIT, P_CSEARCH, P_ZIP, P_ISSTAR, P_ISWATCH, P_STARSET, P_WATCHSET, P_FORK, P_NEWREPO, P_PULLS, P_STARRED, P_ASSIGNED, P_NOTIFS, P_UPDATE, P_RELEASES };
+                 P_NEWISSUE, P_COMMENT, P_ISSUESTATE, P_RUNS, P_JOBS, P_RUN, P_RERUN, P_SAVE, P_LASTC, P_ARTS, P_SETLIST, P_INFO1, P_INFO2, P_PROFSAVE, P_MARKREAD, P_BRANCHES, P_COMMITS, P_COMMIT, P_CSEARCH, P_ZIP, P_ISSTAR, P_ISWATCH, P_STARSET, P_WATCHSET, P_FORK, P_NEWREPO, P_PULLS, P_STARRED, P_ASSIGNED, P_NOTIFS, P_UPDATE, P_RELEASES, P_UPDPKG };
   static bool isWrite(int p) { return p == P_NEWISSUE || p == P_COMMENT || p == P_ISSUESTATE || p == P_RERUN || p == P_SAVE || p == P_ZIP || p == P_PROFSAVE || p == P_MARKREAD || p == P_STARSET || p == P_WATCHSET || p == P_FORK || p == P_NEWREPO; }
   void request(Screen& s, const std::string& method, const std::string& url, const std::string& body, int purpose, bool raw = false) {
     int id = reqSeq++;
     bool api = url.rfind("https://api.github.com/", 0) == 0;
-    out.push_back({id, method, url, body, raw, (api && !token.empty()) ? "Bearer " + token : ""});
+    out.push_back({id, method, url, body, raw, (api && !token.empty() && url.find("/releases/assets/") == std::string::npos) ? "Bearer " + token : ""});
     if (method == "GET" && purpose != P_ZIP) { bool known = false; for (auto& q : s.reqs) if (q.url == url) known = true; if (!known) s.reqs.push_back({method, url, body, purpose, raw}); }
     pend.push_back({id, s.uid, purpose}); s.pending++; if (!isWrite(purpose) && purpose != P_POLL) s.err.clear(); dirty = true;
   }
@@ -193,6 +194,7 @@ struct App {
       if (purpose == P_ISWATCH) { s->watching = false; refreshActions(*s); return; }
       if (purpose == P_STARSET) { s->starred = !s->starred; s->nStar += s->starred ? 1 : -1; refreshActions(*s); showToast(httpErrD(r, purpose)); return; }
       if (purpose == P_WATCHSET) { s->watching = !s->watching; refreshActions(*s); showToast(httpErrD(r, purpose)); return; }
+      if (purpose == P_UPDPKG) { updState = 3; updMsg = "Download failed.\n" + httpErrD(r, purpose); dirty = true; return; }
       if (purpose == P_LASTC || purpose == P_ARTS || purpose == P_UPDATE) return;
       if (purpose == P_README && s->k == S_DIR) return;
       if (purpose == P_RUN || (purpose == P_REPO && s->k == S_RUNS)) return;
@@ -200,6 +202,13 @@ struct App {
       s->err = httpErrD(r, purpose); return;
     }
     if (purpose == P_FILE || purpose == P_README) { if (s->k == S_FILE) { s->src = splitLines(r.body); s->trailingNl = !r.body.empty() && r.body.back() == '\n'; if (s->trailingNl) s->src.pop_back(); setFile(*s, r.body); } return; }
+    if (purpose == P_UPDPKG) {
+      if (r.body.size() < 100000) { updState = 3; updMsg = "Download failed: the file is too small."; dirty = true; return; }
+      mkdir("/data/pkg", 0777); std::string fn = "/data/pkg/RepoView.pkg";
+      { FILE* f = fopen(fn.c_str(), "wb"); if (!f) fn = dataDir + "/RepoView.pkg"; else fclose(f); }
+      writeFile(fn, r.body); updState = 3;
+      updMsg = "Saved " + sizefmt((long long)r.body.size()) + " to:\n" + fn + "\n\nInstall it with your Package Installer, then reopen RepoView."; dirty = true; return;
+    }
     if (purpose == P_ZIP) { if (r.body.size() >= 39u * 1024 * 1024) { showToast("الـ ZIP أكبر من 40 ميغا، ما نقدرش نحمله."); return; } std::string fn = dataDir + "/" + s->zipName; writeFile(fn, r.body); showToast("تم الحفظ: " + fn + " (" + sizefmt((long long)r.body.size()) + ")"); return; }
     if (purpose == P_MARKREAD) { showToast("تم تعليم كل الإشعارات كمقروءة."); return; }
     if (purpose == P_ISSTAR) { s->starred = true; refreshActions(*s); return; }
@@ -266,7 +275,7 @@ struct App {
       case P_ARTS: s->raw3 = r.body; buildRun(*s); break;
       case P_STARRED: fillRepos(*s, j); break;
       case P_ASSIGNED: case P_NOTIFS: fillGlobalIssues(*s, j, purpose == P_NOTIFS); break;
-      case P_UPDATE: { std::string nm = j["name"].str(); size_t b = nm.find("build "); int n = b == std::string::npos ? 0 : atoi(nm.c_str() + b + 6); if (n > RV_BUILD && RV_BUILD > 0) { updBuild = n; updNotes = j["body"].str(); buildHome(); } break; }
+      case P_UPDATE: { std::string nm = j["name"].str(); size_t b = nm.find("build "); int n = b == std::string::npos ? 0 : atoi(nm.c_str() + b + 6); if (n > RV_BUILD && RV_BUILD > 0) { updBuild = n; updNotes = j["body"].str(); updAsset = 0; for (size_t ai = 0; ai < j["assets"].size(); ai++) { std::string an = j["assets"][ai]["name"].str(); if (an.size() > 4 && an.substr(an.size() - 4) == ".pkg") updAsset = (long long)j["assets"][ai]["id"].num(); } if (!updShown && updAsset) { updState = 1; updShown = true; } buildHome(); } break; }
       case P_ME: meRaw = r.body; login = j["login"].str(); meName = j["name"].str(); mePub = j["public_repos"].num(-1) + j["total_private_repos"].num(0); meFol = j["followers"].num(-1); meFing = j["following"].num(-1); writeFile(dataDir + "/login.txt", login); buildHome(); break;
       case P_DEVCODE:
         s->deviceCode = j["device_code"].str(); s->userCode = j["user_code"].str(); s->verifyUri = j["verification_uri"].str("https://github.com/login/device");
@@ -532,7 +541,7 @@ struct App {
     h.sel = std::min(h.sel, (int)h.items.size() - 1);
   }
   int homeFixed = 1 << 20;
-  std::string meRaw, meName; long long mePub = -1, meFol = -1, meFing = -1; int updBuild = 0; std::string updNotes;
+  std::string meRaw, meName; long long mePub = -1, meFol = -1, meFing = -1; int updBuild = 0; std::string updNotes, updMsg; long long updAsset = 0; int updState = 0; bool updShown = false;
   Screen& push(Kind k, const std::string& title, const std::string& crumb) { transT = 1; Screen s; s.k = k; s.uid = uidSeq++; s.title = title; s.crumb = crumb; st.push_back(s); dirty = true; return st.back(); }
   void openUser(std::string u) { remember("u:" + u); Screen& s = push(S_LIST, "مستودعات " + u, "@" + u); get(s, "https://api.github.com/users/" + urlEnc(u) + "/repos?sort=updated&per_page=100", P_USER); }
   void openMine() { Screen& s = push(S_LIST, "مستودعاتي", "@" + login); get(s, "https://api.github.com/user/repos?sort=updated&per_page=100&affiliation=owner,collaborator", P_MYREPOS); }
@@ -701,7 +710,7 @@ struct App {
       if (it.key == "#starred") { Screen& n = push(S_LIST, "Starred", ""); get(n, "https://api.github.com/user/starred?per_page=100", P_STARRED); return; }
       if (it.key == "#issues") { Screen& n = push(S_ISSUES, "Issues", "Assigned to you"); get(n, "https://api.github.com/issues?filter=assigned&state=open&per_page=50", P_ASSIGNED); return; }
       if (it.key == "#notifs") { Screen& n = push(S_ISSUES, "Notifications", "Inbox"); get(n, "https://api.github.com/notifications?per_page=50", P_NOTIFS); return; }
-      if (it.key == "#update") { Screen& n = push(S_FILE, "Update", "RepoView"); n.md = true; n.mode = F_README; setFile(n, "# Update available\n> build " + itos(updBuild) + "  (you have " + itos(RV_BUILD) + ")\n\nDownload RepoView.pkg from:\n## github.com/20091211mn/ps4-github/releases/tag/latest\n\nThen install it over the old one (e.g. from PS4-Xplorer).\n\n---\n" + updNotes); return; }
+      if (it.key == "#update") { if (updAsset) { updState = 1; dirty = true; } else showToast("No PKG attached to the latest release yet."); return; }
       if (it.key == "#logout") { logout(); return; }
       if (it.key.rfind("u:", 0) == 0) { openUser(it.key.substr(2)); return; }
       if (it.key.rfind("r:", 0) == 0) { openRepo(it.key.substr(2)); return; }
@@ -816,6 +825,7 @@ struct App {
 
   // ---------- input ----------
   void update(uint32_t held, float dt) {
+    if (updState == 2) dirty = true;
     t += dt;
     if (transT > 0) { transT -= dt * 6.f; if (transT < 0) transT = 0; dirty = true; }
     { int tn = tabNow(); if (tn >= 0) { float tg = (float)(MX + tn * 250); if (tabX < 0) tabX = tg; float d = tg - tabX; if (std::fabs(d) > 1.f) { tabX += d * std::min(1.f, dt * 16.f); dirty = true; } else tabX = tg; } }
@@ -847,6 +857,16 @@ struct App {
   int listTop(const Screen& s) { return s.k == S_DIR ? TOP + dirHead(s) : s.k == S_HOME ? TOP + 134 : TOP + 10; }
   int fileRows() { return (BOT - TOP - 70) / 34; }
   void handle(uint32_t p) {
+    if (updState) {
+      if (updState == 1) {
+        if (p & B_CROSS) { updState = 2; request(st.back(), "GET", "https://api.github.com/repos/20091211mn/ps4-github/releases/assets/" + std::to_string(updAsset), "", P_UPDPKG); }
+        else if (p & B_CIRCLE) updState = 0;
+      } else if (updState == 3 && (p & (B_CROSS | B_CIRCLE))) updState = 0;
+      dirty = true; return;
+    }
+    handle0(p);
+  }
+  void handle0(uint32_t p) {
     Screen& s = st.back();
     if (!kb && tabNow() >= 0 && (p & (B_L1 | B_R1))) { int t = tabNow(); switchTab((p & B_R1) ? (t + 1) % 4 : (t + 3) % 4); return; }
     if (kb) {
@@ -1281,7 +1301,25 @@ struct App {
     }
     hints({{B_CROSS, "اختيار"}, {B_SQUARE, "مسح"}, {B_TRI, "مسافة"}, {B_L1, "اللغة"}, {B_L2, "تحريك المؤشر"}, {B_R1, "تم"}, {B_CIRCLE, "إلغاء"}});
   }
-  void render() {
+  void drawUpdModal() {
+    cv.dim(0.65f, 0x000000);
+    int pw = 1060, ph = 440, px = (W - pw) / 2, py = (H - ph) / 2 - 20;
+    cv.rrect(px, py, pw, ph, 18, Col::PANEL); cv.frame(px, py, pw, ph, 18, 2, Col::BORDER, false);
+    cv.text(FONT_L, px + 50, py + 36, updState == 1 ? "Update available" : updState == 2 ? "Downloading update" : "Update", Col::TEXT);
+    if (updState == 1) {
+      cv.text(FONT_M, px + 50, py + 120, "RepoView build " + itos(updBuild) + " is ready (you have " + itos(RV_BUILD) + ").", Col::TEXT, pw - 100);
+      cv.text(FONT_S, px + 50, py + 175, "Download it now and save it to /data/pkg?", Col::MUTED, pw - 100);
+      cv.rrect(px + 50, py + ph - 130, 440, 84, 12, Col::ACCENT); cv.textC(FONT_M, px + 270, py + ph - 112, "X   Update now", Col::TEXT);
+      cv.rrect(px + 520, py + ph - 130, 440, 84, 12, Col::BORDER); cv.textC(FONT_M, px + 740, py + ph - 112, "O   Later", Col::TEXT);
+    } else if (updState == 2) {
+      spinner(W / 2, py + 220, 40); cv.textC(FONT_S, W / 2, py + 300, "Please wait, do not close the app...", Col::MUTED);
+    } else {
+      { size_t q = 0; int ly = py + 110; while (q <= updMsg.size() && ly < py + ph - 140) { size_t e = updMsg.find('\n', q); if (e == std::string::npos) e = updMsg.size(); cv.text(FONT_S, px + 50, ly, updMsg.substr(q, e - q), Col::TEXT, pw - 100); ly += 44; q = e + 1; } }
+      cv.rrect(px + 50, py + ph - 130, 440, 84, 12, Col::ACCENT); cv.textC(FONT_M, px + 270, py + ph - 112, "X   OK", Col::TEXT);
+    }
+  }
+  void render() { renderMain(); if (updState) drawUpdModal(); }
+  void renderMain() {
     dirty = false; cv.clear(Col::BG);
     if (kb) { drawKeyboard(); if (toastT > 0) drawToast(); return; }
     Screen& s = st.back();

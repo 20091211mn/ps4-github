@@ -55,7 +55,8 @@ put('https://api.github.com/user/orgs', J([{"login": "my-org", "description": "T
 put('https://api.github.com/user/starred?per_page=100', json.dumps([repoObj('torvalds/linux', 'Linux kernel source tree', 'C', 190000), repoObj('godotengine/godot', 'Godot Engine', 'C++', 95000)]))
 put('https://api.github.com/issues?filter=assigned&state=open&per_page=50', json.dumps([{"number": 7, "title": "Crash on start", "created_at": "2026-12-10T10:00:00Z", "repository": {"full_name": "20091211mn/war"}}, {"number": 3, "title": "Add dark mode", "created_at": "2026-12-01T10:00:00Z", "pull_request": {}, "repository": {"full_name": "20091211mn/ps4-github"}}]))
 put('https://api.github.com/notifications?per_page=50', json.dumps([{"unread": True, "updated_at": "2026-12-14T10:00:00Z", "repository": {"full_name": "20091211mn/war"}, "subject": {"title": "Crash on start", "type": "Issue", "url": "https://api.github.com/repos/20091211mn/war/issues/7"}}, {"unread": False, "updated_at": "2026-12-12T10:00:00Z", "repository": {"full_name": "a/b"}, "subject": {"title": "Release v2", "type": "Release", "url": "https://api.github.com/repos/a/b/releases/9"}}]))
-put('https://api.github.com/repos/20091211mn/ps4-github/releases/tags/latest', json.dumps({"name": "RepoView build 9", "body": "Home page redesign"}))
+put('https://api.github.com/repos/20091211mn/ps4-github/releases/tags/latest', json.dumps({"name": "RepoView build 9", "body": "Home page redesign", "assets": [{"name": "RepoView.pkg", "id": 77}]}))
+put('https://api.github.com/repos/20091211mn/ps4-github/releases/assets/77', "PKGDATA" * 20000)
 put('https://api.github.com/user/repos?sort=updated&per_page=100&affiliation=owner,collaborator', J([
     repoObj(repo, 'حرب فرق 3D (أحمر ضد أزرق) — Godot + PS4', 'GDScript', 12), dict(repoObj(me+'/secret-notes', 'private notes', 'Markdown', 0), private=True),
     repoObj(me+'/ps4-github', 'RepoView: GitHub client for PS4', 'C++', 1)]))

@@ -137,7 +137,10 @@ static Resp doReq(const Req& r, int mode) {
   if (conn < 0) { snprintf(eb, sizeof eb, "0x%08X", conn); out.err = eb; goto done; }
   req = sceHttpCreateRequestWithURL2(conn, r.method.empty() ? "GET" : r.method.c_str(), r.url.c_str(), (uint64_t)r.body.size());
   if (req < 0) { snprintf(eb, sizeof eb, "0x%08X", req); out.err = eb; goto done; }
-  if (r.url.find("api.github.com") != std::string::npos) {
+  if (r.url.find("/releases/assets/") != std::string::npos) {
+    sceHttpAddRequestHeader(req, "Accept", "application/octet-stream", 0);
+    sceHttpAddRequestHeader(req, "X-GitHub-Api-Version", "2022-11-28", 0);
+  } else if (r.url.find("api.github.com") != std::string::npos) {
     sceHttpAddRequestHeader(req, "Accept", r.raw ? "application/vnd.github.raw" : "application/vnd.github+json", 0);
     sceHttpAddRequestHeader(req, "X-GitHub-Api-Version", "2022-11-28", 0);
   } else if (r.url.find("github.com/login") != std::string::npos) {
@@ -155,7 +158,7 @@ static Resp doReq(const Req& r, int mode) {
       if (n < 0) { snprintf(eb, sizeof eb, "0x%08X", n); out.err = eb; break; }
       if (n == 0) break;
       out.body.append(buf, n);
-      if (out.body.size() > (r.url.find("zipball") != std::string::npos ? 40u : 4u) * 1024 * 1024) break;
+      if (out.body.size() > ((r.url.find("zipball") != std::string::npos || r.url.find("/releases/assets/") != std::string::npos) ? 40u : 4u) * 1024 * 1024) break;
     }
   }
 done:
