@@ -997,7 +997,7 @@ struct App {
     // right side: search pill + avatar
     int ax = W - MX - 30; cv.circle(ax, 60, 30, loggedIn() ? Col::ACCENT : Col::PANEL2);
     std::string ini = loggedIn() && !login.empty() ? std::string(1, (char)toupper((unsigned char)login[0])) : "?"; cv.text(FONT_M, ax - Canvas::width(FONT_M, ini) / 2, 60 - FONT_M.size / 2 - 3, ini, Col::TEXT);
-    if (s.k == S_HOME && tabNow() == 0) {}
+    if (s.k == S_HOME && tabNow() == 0 && RV_BUILD > 0) cv.textR(FONT_S, ax - 50, 46, "build " + itos(RV_BUILD), Col::MUTED);
   }
   void tabBar() {
     int t = tabNow(); if (t < 0) return;
@@ -1308,7 +1308,8 @@ struct App {
     cv.text(FONT_L, px + 50, py + 36, updState == 1 ? "Update available" : updState == 2 ? "Downloading update" : "Update", Col::TEXT);
     if (updState == 1) {
       cv.text(FONT_M, px + 50, py + 120, "RepoView build " + itos(updBuild) + " is ready (you have " + itos(RV_BUILD) + ").", Col::TEXT, pw - 100);
-      cv.text(FONT_S, px + 50, py + 175, "Download it now and save it to /data/pkg?", Col::MUTED, pw - 100);
+      { size_t q = 0; int ly = py + 170, n = 0; while (q < updNotes.size() && n < 2) { size_t e = updNotes.find('\n', q); if (e == std::string::npos) e = updNotes.size(); std::string ln = updNotes.substr(q, e - q); if (!ln.empty() && ln != "\r") { cv.text(FONT_S, px + 50, ly, ln, Col::MUTED, pw - 100); ly += 40; n++; } q = e + 1; } }
+      cv.text(FONT_S, px + 50, py + ph - 175, "Download it now and save it to /data/pkg?", Col::TEXT, pw - 100);
       cv.rrect(px + 50, py + ph - 130, 440, 84, 12, Col::ACCENT); cv.textC(FONT_M, px + 270, py + ph - 112, "X   Update now", Col::TEXT);
       cv.rrect(px + 520, py + ph - 130, 440, 84, 12, Col::BORDER); cv.textC(FONT_M, px + 740, py + ph - 112, "O   Later", Col::TEXT);
     } else if (updState == 2) {
