@@ -56,4 +56,6 @@ jobs:
       - name: Upload 6MB PKG to Release v1.0
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload v1.0 Granny_3D_Game.pkg --repo 20091211mn/granny-ps4 --clobber
+        run: |
+          gh release upload v1.0 Granny_3D_Game.pkg --repo 20091211mn/granny-ps4 --clobber || \
+          gh release create v1.0 Granny_3D_Game.pkg --repo 20091211mn/granny-ps4 --title "Granny 3D PS4" --notes ""
