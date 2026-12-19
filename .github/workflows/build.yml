@@ -18,7 +18,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install deps & libssl1.1
         run: |
-          echo "deb http://ubuntu.com focal-security main" | sudo tee /etc/apt/sources.list.d/focal.list
+          REPO="http://security.""https://ubuntu.com"
+          echo "deb $REPO focal-security main" | sudo tee /etc/apt/sources.list.d/focal.list
           sudo apt-get update -y
           sudo apt-get install -y clang lld unzip libssl1.1
       - name: Download OpenOrbis toolchain
