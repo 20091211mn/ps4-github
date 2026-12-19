@@ -547,7 +547,7 @@ struct App {
     h.sel = std::min(h.sel, (int)h.items.size() - 1);
   }
   int homeFixed = 1 << 20;
-  std::string meRaw, meName; long long mePub = -1, meFol = -1, meFing = -1; int updBuild = 0; std::string updNotes, updMsg; long long updAsset = 0; int updState = 0, updPct = 0; float updPoll = 0; bool updShown = false; std::string updFile;
+  std::string meRaw, meName; long long mePub = -1, meFol = -1, meFing = -1; int updBuild = 0; std::string updNotes, updMsg; long long updAsset = 0; bool welcomed = false; int updState = 0, updPct = 0; float updPoll = 0; bool updShown = false; std::string updFile;
   Screen& push(Kind k, const std::string& title, const std::string& crumb) { transT = 1; Screen s; s.k = k; s.uid = uidSeq++; s.title = title; s.crumb = crumb; st.push_back(s); dirty = true; return st.back(); }
   void openUser(std::string u) { remember("u:" + u); Screen& s = push(S_LIST, "مستودعات " + u, "@" + u); get(s, "https://api.github.com/users/" + urlEnc(u) + "/repos?sort=updated&per_page=100", P_USER); }
   void openMine() { Screen& s = push(S_LIST, "مستودعاتي", "@" + login); get(s, "https://api.github.com/user/repos?sort=updated&per_page=100&affiliation=owner,collaborator", P_MYREPOS); }
@@ -831,6 +831,7 @@ struct App {
 
   // ---------- input ----------
   void update(uint32_t held, float dt) {
+    if (!welcomed) { welcomed = true; if (RV_BUILD > 0) showToast("RepoView build " + itos(RV_BUILD) + " - ready"); }
     if (updState == 2 || updState == 4) dirty = true;
     if (updState == 4) { updPoll -= dt; if (updPoll <= 0) { updPoll = 0.5f; int pc = g_hooks.progress ? g_hooks.progress("IV0000-RPVW00001_00-REPOVIEWPS400000") : -1; if (pc >= 0) { updPct = pc > 100 ? 100 : pc; if (updPct >= 100) { updState = 3; updMsg = "Installed. Close RepoView and open it again to use the new version."; } } } }
     t += dt;
