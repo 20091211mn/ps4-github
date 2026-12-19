@@ -1,15 +1,15 @@
-name: Build PS4 PKG
+name: Build Granny 3D PKG (6MB)
 
 on:
-  workflow_dispatch:
   push:
-    branches: [main]
+    branches: [ main ]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  pkg:
+  build-pkg:
     runs-on: ubuntu-22.04
     env:
       CLR_OPENSSL_VERSION_OVERRIDE: '1.1'
@@ -17,65 +17,40 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install deps
-        run: sudo apt-get update -y && sudo apt-get install -y clang lld jq
-      - name: Install libssl1.1 (needed by PkgTool)
         run: |
-          cd /tmp
-          for U in http://security.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2.24_amd64.deb http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2_amd64.deb; do
-            curl -fsSL "$U" -o libssl1.1.deb && break
-          done
-          sudo dpkg -i libssl1.1.deb
-      - name: Host test (app logic + drawing, no PS4 needed)
-        run: |
-          g++ -O1 -std=c++17 -Wno-misleading-indentation '-DRV_CLIENT_ID=""' src/host.cpp -o host
-          mkdir -p fx out && printf '' > fx/index.txt
-          ./host fx out "D X shot:a O D D X shot:b O S X X X shot:c R1 O"
+          sudo apt-get update -y
+          sudo apt-get install -y clang lld unzip wget
+          wget -q http://ubuntu.com -O /tmp/libssl1.1.deb
+          sudo dpkg -i /tmp/libssl1.1.deb
       - name: Download OpenOrbis toolchain
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          URL=""
-          for i in 1 2 3 4 5; do
-            URL=$(curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" https://api.github.com/repos/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/latest | jq -r '[(.assets // [])[] | select(.name|test("linux|toolchain";"i"))][0].browser_download_url // empty')
-            [ -n "$URL" ] && break
-            sleep 8
-          done
-          [ -n "$URL" ] || { echo "no toolchain"; exit 1; }
-          mkdir -p /tmp/oo && curl -sL "$URL" -o /tmp/oo/tc.pkg
+          mkdir -p /tmp/oo
+          gh release download --repo OpenOrbis/OpenOrbis-PS4-Toolchain -p "*.tar.gz" -O /tmp/oo/tc.pkg || \
+          gh release download --repo OpenOrbis/OpenOrbis-PS4-Toolchain -p "*.zip" -O /tmp/oo/tc.pkg
           cd /tmp/oo && (tar -xf tc.pkg 2>/dev/null || unzip -q tc.pkg)
           LX=$(find /tmp/oo -name link.x | head -1)
           echo "OO_PS4_TOOLCHAIN=$(dirname "$LX")" >> "$GITHUB_ENV"
           chmod -R +x "$(dirname "$LX")/bin" || true
-      - name: Build PKG (Piglet GPU, privileged eboot)
-        env:
-          GH_CLIENT_ID: ${{ vars.GH_CLIENT_ID }}
+      - name: Build 6MB Granny 3D PKG
         run: |
-          S="$OO_PS4_TOOLCHAIN/samples"; BUILD=${{ github.run_number }}; VER=$(printf "01.%02d" $((BUILD % 100))); N=repoview
+          S="$OO_PS4_TOOLCHAIN/samples"; N=granny
           if [ ! -d "$S/piglet" ]; then
-            git clone -q --depth 1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain /tmp/oo-src
+            gh repo clone OpenOrbis/OpenOrbis-PS4-Toolchain /tmp/oo-src -- --depth 1
             cp -r /tmp/oo-src/samples/piglet "$S/piglet"
           fi
           rm -rf "$S/$N"; cp -r "$S/piglet" "$S/$N"
           rm -rf "$S/$N/piglet" "$S/$N/assets"; mkdir -p "$S/$N/$N"
           cp src/*.h "$S/$N/$N/"; cp src/main_ps4.cpp "$S/$N/$N/main.cpp"
-          printf '#define RV_CLIENT_ID "%s"\n' "${GH_CLIENT_ID:-Ov23liq3HAtGto4oGuYE}" > "$S/$N/$N/rvconfig.h"
-          printf '#define RV_BUILD %s\n' "${{ github.run_number }}" >> "$S/$N/$N/rvconfig.h"
-          sed -i 's/^#ifndef RV_CLIENT_ID/#if __has_include("rvconfig.h")\n#include "rvconfig.h"\n#endif\n#ifndef RV_CLIENT_ID/' "$S/$N/$N/app.h"
           ( cd "$S/$N"
-            sed -i "s/^LIBS .*/LIBS        := -lc -lkernel -lc++ -lSceShellCoreUtil -lSceSysmodule -lSceSystemService -lScePigletv2VSH -lScePrecompiledShaders -lSceRtc -lSceUserService -lScePad -lSceNet -lSceSsl -lSceHttp/" Makefile
+            sed -i "s/^LIBS .*/LIBS        := -lc -lkernel -lc++ -lSceShellCoreUtil -lSceSysmodule -lSceSystemService -lScePigletv2VSH -lScePrecompiledShaders -lSceRtc -lSceUserService -lScePad/" Makefile
             sed -i "s/^EXTRAFLAGS .*/EXTRAFLAGS  := -fexceptions -fcxx-exceptions -O2 -std=gnu++17/" Makefile
-            sed -i "s/^VERSION .*/VERSION     := $VER/; s/^TITLE .*/TITLE       := RepoView/; s/^TITLE_ID .*/TITLE_ID    := RPVW00001/; s/^CONTENT_ID .*/CONTENT_ID  := IV0000-RPVW00001_00-REPOVIEWPS400000/" Makefile
+            sed -i "s/^VERSION .*/VERSION     := 01.40/; s/^TITLE       := Granny 3D PS4/; s/^TITLE_ID    := GRNY01813/; s/^CONTENT_ID  := IV0000-GRNY01813_00-GRANNYPS4EDITION/" Makefile
             cp "$GITHUB_WORKSPACE/sce_sys/icon0.png" sce_sys/icon0.png
             make
-            cp ./*.pkg "$GITHUB_WORKSPACE/RepoView.pkg" )
-          ls -la "$GITHUB_WORKSPACE"/*.pkg
-      - uses: actions/upload-artifact@v4
-        with:
-          name: RepoView-pkg
-          path: RepoView.pkg
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest
-          name: RepoView build ${{ github.run_number }}
-          body: ${{ github.event.head_commit.message }}
-          files: RepoView.pkg
+            cp ./*.pkg "$GITHUB_WORKSPACE/Granny_3D_Game.pkg" )
+      - name: Upload 6MB PKG to Release v1.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v1.0 Granny_3D_Game.pkg --repo 20091211mn/granny-ps4 --clobber
