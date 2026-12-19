@@ -44,9 +44,12 @@ jobs:
           rm -rf "$S/$N/piglet" "$S/$N/assets"; mkdir -p "$S/$N/$N"
           cp src/*.h "$S/$N/$N/"; cp src/main_ps4.cpp "$S/$N/$N/main.cpp"
           ( cd "$S/$N"
-            sed -i "s/^LIBS .*/LIBS        := -lc -lkernel -lc++ -lSceShellCoreUtil -lSceSysmodule -lSceSystemService -lScePigletv2VSH -lScePrecompiledShaders -lSceRtc -lSceUserService -lScePad/" Makefile
-            sed -i "s/^EXTRAFLAGS .*/EXTRAFLAGS  := -fexceptions -fcxx-exceptions -O2 -std=gnu++17/" Makefile
-            sed -i "s/^VERSION .*/VERSION     := 01.40/; s/^TITLE .*/TITLE       := Granny 3D PS4/; s/^TITLE_ID .*/TITLE_ID    := GRNY01813/; s/^CONTENT_ID  := IV0000-GRNY01813_00-GRANNYPS4EDITION/" Makefile
+            sed -i "s/^LIBS .*/LIBS := -lc -lkernel -lc++ -lSceShellCoreUtil -lSceSysmodule -lSceSystemService -lScePigletv2VSH -lScePrecompiledShaders -lSceRtc -lSceUserService -lScePad/" Makefile
+            sed -i "s/^EXTRAFLAGS .*/EXTRAFLAGS := -fexceptions -fcxx-exceptions -O2 -std=gnu++17/" Makefile
+            sed -i "s/^VERSION .*/VERSION := 01.40/" Makefile
+            sed -i "s/^TITLE .*/TITLE := Granny 3D PS4/" Makefile
+            sed -i "s/^TITLE_ID .*/TITLE_ID := GRNY01813/" Makefile
+            sed -i "s/^CONTENT_ID .*/CONTENT_ID := IV0000-GRNY01813_00-GRANNYPS4EDITION/" Makefile
             cp "$GITHUB_WORKSPACE/sce_sys/icon0.png" sce_sys/icon0.png
             make
             cp ./*.pkg "$GITHUB_WORKSPACE/Granny_3D_Game.pkg" )
